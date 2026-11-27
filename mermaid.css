@@ -1,0 +1,7 @@
+/* Mermaid paints an edge label's box at half opacity, so the arrow line shows
+   through the text. The box has to hide the line. This file is passed to the
+   Mermaid CLI as page CSS, which lands after both the theme and a document's
+   own init themeCSS, so a diagram cannot switch the box back to translucent. */
+.edgeLabel rect {
+  opacity: 1 !important;
+}

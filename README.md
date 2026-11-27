@@ -132,6 +132,12 @@ Mermaid uses the same frontmatter and marker contract on the website and in gene
 PDFs. Each step contains a complete Mermaid definition. Put the diagram marker on its
 own line where the diagram belongs.
 
+Mermaid paints an edge label's box at half opacity, so the arrow line shows through
+the label text. `mermaid.css` at the pipeline root sets that box opaque. The renderer
+passes the file to the Mermaid CLI as page CSS, which lands after the theme and after a
+document's own `%%{init}%%` themeCSS. A diagram cannot switch the box back to
+translucent.
+
 ```yaml
 diagrams:
   - title: Bubble sort

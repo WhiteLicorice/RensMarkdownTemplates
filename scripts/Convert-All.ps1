@@ -56,6 +56,7 @@ $pipelineFiles = @(
         Where-Object { $_.FullName -notmatch '[\\/](?:bin|obj)[\\/]' }
     Get-ChildItem -LiteralPath (Join-Path $pipelineRoot 'templates') -File -Recurse
     Get-Item -LiteralPath (Join-Path $pipelineRoot '.mmdc.json')
+    Get-Item -LiteralPath (Join-Path $pipelineRoot 'mermaid.css')
     Get-Item -LiteralPath (Join-Path $pipelineRoot 'package-lock.json')
     Get-Item -LiteralPath (Join-Path $pipelineRoot 'puppeteer-config.json')
     Get-Item -LiteralPath $PSCommandPath

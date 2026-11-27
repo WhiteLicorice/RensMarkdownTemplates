@@ -17,6 +17,7 @@ public class MermaidRenderer : IMermaidRenderer
     private readonly IProcessRunner _processRunner;
     private readonly string _mmdcPath;
     private readonly string _configPath;
+    private readonly string _cssPath;
     private readonly string _puppeteerConfigPath;
     private readonly string _nodePath;
     private readonly string _puppeteerCache;
@@ -28,6 +29,7 @@ public class MermaidRenderer : IMermaidRenderer
         // Platform-independent entry point
         _mmdcPath = Path.Combine(toolchain.NodeModulesPath, "@mermaid-js", "mermaid-cli", "src", "cli.js");
         _configPath = toolchain.MermaidConfigPath;
+        _cssPath = Path.Combine(Path.GetDirectoryName(_configPath)!, "mermaid.css");
         _puppeteerConfigPath = toolchain.PuppeteerConfigPath;
         _puppeteerCache = toolchain.PuppeteerCachePath;
 
@@ -69,6 +71,14 @@ public class MermaidRenderer : IMermaidRenderer
             {
                 args.Add("-p");
                 args.Add(_puppeteerConfigPath);
+            }
+
+            // Page CSS lands after the theme and after a document's own init
+            // themeCSS, so a diagram cannot switch the label box back to translucent.
+            if (File.Exists(_cssPath))
+            {
+                args.Add("-C");
+                args.Add(_cssPath);
             }
 
             var env = new Dictionary<string, string?>

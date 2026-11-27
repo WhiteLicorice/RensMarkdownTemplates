@@ -1058,10 +1058,14 @@ public class PdfGeneratorService
         if (File.Exists(lockPath))
             HashEntry("package-lock.json", await File.ReadAllBytesAsync(lockPath, ct));
 
-        // Mermaid config
+        // Mermaid config and the page CSS that pins the label boxes opaque
         var mmdcPath = _toolchain.MermaidConfigPath;
         if (File.Exists(mmdcPath))
             HashEntry(".mmdc.json", await File.ReadAllBytesAsync(mmdcPath, ct));
+
+        var mermaidCssPath = Path.Combine(Path.GetDirectoryName(mmdcPath)!, "mermaid.css");
+        if (File.Exists(mermaidCssPath))
+            HashEntry("mermaid.css", await File.ReadAllBytesAsync(mermaidCssPath, ct));
 
         // Media paths (sorted, one entry per distinct file)
         foreach (var m in src.MediaPaths.Select(asset => asset.SourcePath)
