@@ -133,10 +133,12 @@ PDFs. Each step contains a complete Mermaid definition. Put the diagram marker o
 own line where the diagram belongs.
 
 Mermaid paints an edge label's box at half opacity, so the arrow line shows through
-the label text. `mermaid.css` at the pipeline root sets that box opaque. The renderer
-passes the file to the Mermaid CLI as page CSS, which lands after the theme and after a
-document's own `%%{init}%%` themeCSS. A diagram cannot switch the box back to
-translucent.
+the label text. `mermaid.css` at the pipeline root makes that box opaque. The renderer
+passes the file to the Mermaid CLI. The CLI appends it to the end of the SVG. The rule
+carries the `#my-svg` scope, which matches the SVG id the renderer produces. It
+therefore has the same specificity as a diagram's own `%%{init}%%` themeCSS. Source
+order then makes it win. Image and icon nodes draw their label box at the same half
+opacity. The rule covers them too.
 
 ```yaml
 diagrams:

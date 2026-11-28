@@ -73,12 +73,19 @@ public class MermaidRenderer : IMermaidRenderer
                 args.Add(_puppeteerConfigPath);
             }
 
-            // Page CSS lands after the theme and after a document's own init
-            // themeCSS, so a diagram cannot switch the label box back to translucent.
+            // The Mermaid CLI appends the page CSS to the end of the SVG. The
+            // rule is scoped with the SVG id, so it ties a document's own
+            // themeCSS on specificity and wins on source order.
             if (File.Exists(_cssPath))
             {
                 args.Add("-C");
                 args.Add(_cssPath);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "mermaid.css is missing at {Path}. Mermaid edge label boxes will be translucent",
+                    _cssPath);
             }
 
             var env = new Dictionary<string, string?>

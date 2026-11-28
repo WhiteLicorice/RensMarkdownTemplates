@@ -1,7 +1,10 @@
 /* Mermaid paints an edge label's box at half opacity, so the arrow line shows
-   through the text. The box has to hide the line. This file is passed to the
-   Mermaid CLI as page CSS, which lands after both the theme and a document's
-   own init themeCSS, so a diagram cannot switch the box back to translucent. */
-.edgeLabel rect {
+   through the text. The box has to hide the line. The Mermaid CLI appends this
+   file to the end of the SVG. The #my-svg scope matches the SVG id the renderer
+   produces, so the rule ties a diagram's own themeCSS on specificity and wins on
+   source order. Image and icon nodes paint their label box the same way. */
+#my-svg .edgeLabel rect,
+#my-svg .image-shape .label rect,
+#my-svg .icon-shape .label rect {
   opacity: 1 !important;
 }
