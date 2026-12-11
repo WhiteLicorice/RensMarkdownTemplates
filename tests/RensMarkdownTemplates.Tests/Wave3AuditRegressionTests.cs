@@ -370,7 +370,8 @@ public class Wave3AuditRegressionTests
         var exePath = Path.Combine(versionDir, "bin", "mytool");
         Directory.CreateDirectory(stagingRoot);
 
-        var lockFilePath = Path.Combine(stagingRoot, "linux-x64.lock");
+        var lockFilePath = ToolchainProvider.GetLockFilePath(artifactsDir, "pandoc", "1.0.0", "linux-x64");
+        Directory.CreateDirectory(Path.GetDirectoryName(lockFilePath)!);
         var downloadCount = 0;
         var (zipBytes, sha256) = CreateToolZip("bin/mytool", "downloaded-content");
         var handler = new FakeHttpMessageHandler(() =>

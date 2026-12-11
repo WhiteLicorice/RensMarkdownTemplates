@@ -47,9 +47,6 @@ $endif$
 \usepackage{enumitem}
 \usepackage{titlesec}
 \usepackage{pdflscape}
-$if(math)$
-  $math$
-$endif$
 
 % --- Institutional palette ---
 \definecolor{upmaroon}{HTML}{8F1537}

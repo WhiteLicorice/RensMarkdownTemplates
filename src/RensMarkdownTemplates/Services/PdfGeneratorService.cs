@@ -347,8 +347,8 @@ public class PdfGeneratorService
                 }
             }
 
-            // Build augmented Markdown
-            var augmentedMd = BuildAugmentedMarkdown(src, sectionsByKey, logger);
+            // Build augmented body Markdown (frontmatter is supplied only via allowlisted metadata)
+            var augmentedMd = BuildAugmentedBody(src, sectionsByKey, logger);
             augmentedMd = StageMedia(src, workDir, augmentedMd, logger);
             var mdPath = Path.Combine(workDir, "document.md");
             await File.WriteAllTextAsync(mdPath, augmentedMd, ct);
@@ -447,7 +447,7 @@ public class PdfGeneratorService
 
         var args = new List<string>
         {
-            "--from", "markdown+lists_without_preceding_blankline",
+            "--from", "markdown-yaml_metadata_block+lists_without_preceding_blankline",
             "--to", "latex",
             "--template", tmplFile,
             "--output", texPath,
@@ -510,6 +510,15 @@ public class PdfGeneratorService
         }
         foreach (var t in src.FrontMatter.Tags)
             args.Add($"-Mtags={t}");
+
+        var sanitizedPdfMetadata = BuildSanitizedPdfVariablesMetadataYaml(src.RawMarkdown[..src.BodyStart]);
+        if (sanitizedPdfMetadata is not null)
+        {
+            var metadataPath = Path.Combine(texDirectory, "metadata.yaml");
+            await File.WriteAllTextAsync(metadataPath, sanitizedPdfMetadata, ct);
+            args.Add("--metadata-file");
+            args.Add(metadataPath);
+        }
 
 
         // Resource path: source directory, media directories, work dir
@@ -724,21 +733,22 @@ public class PdfGeneratorService
         return sb.ToString();
     }
 
-    internal string BuildAugmentedMarkdown(MaterialSource src, Dictionary<string, string> sectionsByKey, ILogger logger)
+    internal string BuildAugmentedBody(MaterialSource src, Dictionary<string, string> sectionsByKey, ILogger logger)
     {
-        // Keep frontmatter intact, escaping LaTeX specials in pdf.variables.* strings
-        var fmBlock = EscapeFrontMatterPdfVariables(src.RawMarkdown[..src.BodyStart]);
-
-        // Substitute markers in body with diagram sections
-        var augmentedBody = DiagramMarkers.Substitute(src.BodyMarkdown, key =>
+        return DiagramMarkers.Substitute(src.BodyMarkdown, key =>
         {
             if (sectionsByKey.TryGetValue(key, out var section))
                 return section;
             logger.LogWarning("Unknown diagram key '{Key}' referenced in {Url}", key, src.RouteUrl);
             return null; // Drop marker line for unknown keys
         });
+    }
 
-        return fmBlock + augmentedBody;
+    internal string BuildAugmentedMarkdown(MaterialSource src, Dictionary<string, string> sectionsByKey, ILogger logger)
+    {
+        // Keep frontmatter intact, escaping LaTeX specials in pdf.variables.* strings
+        var fmBlock = EscapeFrontMatterPdfVariables(src.RawMarkdown[..src.BodyStart]);
+        return fmBlock + BuildAugmentedBody(src, sectionsByKey, logger);
     }
 
     /// <summary>
@@ -853,6 +863,12 @@ public class PdfGeneratorService
                     i++;
                 var tickLen = i - openStart;
 
+                // CommonMark fenced code block openers (3+ backticks at line start with
+                // <=3 leading spaces and no backticks on the rest of that line) are never
+                // inline code spans.
+                if (tickLen >= 3 && IsFencedBacktickOpener(text, openStart, i))
+                    continue;
+
                 var search = i;
                 var closed = false;
                 while (search < text.Length)
@@ -896,6 +912,33 @@ public class PdfGeneratorService
             }
         }
         return ranges;
+    }
+
+    private static bool IsFencedBacktickOpener(string text, int openStart, int afterTicks)
+    {
+        var lineStart = openStart;
+        while (lineStart > 0 && text[lineStart - 1] != '\n')
+            lineStart--;
+
+        var indent = 0;
+        for (var k = lineStart; k < openStart; k++)
+        {
+            if (text[k] == ' ' || text[k] == '\t')
+                indent++;
+            else
+                return false;
+        }
+
+        if (indent > 3)
+            return false;
+
+        for (var k = afterTicks; k < text.Length && text[k] != '\n' && text[k] != '\r'; k++)
+        {
+            if (text[k] == '`')
+                return false;
+        }
+
+        return true;
     }
 
     private static string ReplaceOutsideRanges(
@@ -995,8 +1038,82 @@ public class PdfGeneratorService
         return $"{bom}---{newline}{serialized}---{newline}";
     }
 
-    internal static string EscapeLatexOutsideInlineCode(string value) =>
-        ReplaceOutsideRanges(value, GetInlineCodeRanges(value), EscapeLatex);
+    internal static string? BuildSanitizedPdfVariablesMetadataYaml(string fmBlock)
+    {
+        if (string.IsNullOrEmpty(fmBlock))
+            return null;
+
+        var match = FrontMatterBlock.Match(fmBlock);
+        if (!match.Success)
+            return null;
+
+        var yaml = new YamlStream();
+        try
+        {
+            using var reader = new StringReader(match.Groups["yaml"].Value);
+            yaml.Load(reader);
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (yaml.Documents.Count == 0 || yaml.Documents[0].RootNode is not YamlMappingNode root)
+            return null;
+
+        if (!TryGetMappingChild(root, "pdf", out var pdfNode) || pdfNode is not YamlMappingNode pdfMap)
+            return null;
+
+        if (!TryGetMappingChild(pdfMap, "variables", out var varsNode) ||
+            varsNode is not YamlMappingNode varsMap ||
+            varsMap.Children.Count == 0)
+            return null;
+
+        EscapeYamlNode(varsMap);
+
+        var sanitizedRoot = new YamlMappingNode(
+            new YamlScalarNode("pdf"),
+            new YamlMappingNode(new YamlScalarNode("variables"), varsMap));
+        var sanitizedStream = new YamlStream(new YamlDocument(sanitizedRoot));
+
+        using var writer = new StringWriter();
+        sanitizedStream.Save(writer, assignAnchors: false);
+        var serialized = writer.ToString().Replace("\r\n", "\n");
+        if (serialized.EndsWith("...\n", StringComparison.Ordinal))
+            serialized = serialized[..^"...\n".Length];
+        if (!serialized.EndsWith('\n'))
+            serialized += "\n";
+
+        return serialized;
+    }
+
+    internal static string EscapeLatexOutsideInlineCode(string value)
+    {
+        var fenced = DiagramMarkers.GetFencedRanges(value, includeDelimiters: true);
+        if (fenced.Count == 0)
+            return ReplaceOutsideRanges(value, GetInlineCodeRanges(value), EscapeLatex);
+
+        // Escape fenced code blocks completely so raw LaTeX fences (such as
+        // ```{=latex} ... ```) inside YAML literal scalars cannot bypass escaping.
+        var sb = new StringBuilder(value.Length);
+        var last = 0;
+        foreach (var (start, end) in fenced)
+        {
+            if (start > last)
+            {
+                var segment = value[last..start];
+                sb.Append(ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment), EscapeLatex));
+            }
+            sb.Append(EscapeLatex(value[start..end]));
+            last = end;
+        }
+        if (last < value.Length)
+        {
+            var segment = value[last..];
+            sb.Append(ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment), EscapeLatex));
+        }
+        return sb.ToString();
+    }
 
     private static bool EscapeYamlNode(YamlNode node)
     {
@@ -1020,7 +1137,9 @@ public class PdfGeneratorService
                     return false;
 
                 scalar.Value = escaped;
-                scalar.Style = ScalarStyle.SingleQuoted;
+                scalar.Style = escaped.IndexOfAny(['\r', '\n']) >= 0
+                    ? ScalarStyle.DoubleQuoted
+                    : ScalarStyle.SingleQuoted;
                 return true;
 
             case YamlMappingNode mapping:
@@ -1107,8 +1226,12 @@ public class PdfGeneratorService
         var seenReferences = new HashSet<string>(StringComparer.Ordinal);
         var unresolved = new List<string>();
         var sourceDirectory = Path.GetDirectoryName(sourceFile)!;
-        var wwwrootRoot = EnsureTrailingSeparator(Path.GetFullPath(Path.Combine(_contentRoot, "wwwroot")));
-        var contentRoot = EnsureTrailingSeparator(Path.GetFullPath(_contentRoot));
+        var canonicalWwwroot = ResolveCanonicalPath(Path.Combine(_contentRoot, "wwwroot"))
+            ?? Path.GetFullPath(Path.Combine(_contentRoot, "wwwroot"));
+        var canonicalContentRoot = ResolveCanonicalPath(_contentRoot)
+            ?? Path.GetFullPath(_contentRoot);
+        var wwwrootRoot = EnsureTrailingSeparator(canonicalWwwroot);
+        var contentRoot = EnsureTrailingSeparator(canonicalContentRoot);
         var pathComparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
@@ -1154,10 +1277,20 @@ public class PdfGeneratorService
                 ? CandidatesFor(strippedDecoded)
                 : CandidatesFor(rawDecoded).Concat(CandidatesFor(strippedDecoded));
 
-            var match = candidates
-                .Where(candidate => candidate.FullPath.StartsWith(candidate.AllowedRoot, pathComparison))
-                .Select(candidate => candidate.FullPath)
-                .FirstOrDefault(File.Exists);
+            string? match = null;
+            foreach (var candidate in candidates)
+            {
+                var canonicalCandidate = ResolveCanonicalPath(candidate.FullPath);
+                if (canonicalCandidate is null)
+                    continue;
+                if (!canonicalCandidate.StartsWith(candidate.AllowedRoot, pathComparison))
+                    continue;
+                if (File.Exists(canonicalCandidate))
+                {
+                    match = canonicalCandidate;
+                    break;
+                }
+            }
 
             if (match is null)
                 unresolved.Add(reference);
@@ -1167,6 +1300,102 @@ public class PdfGeneratorService
 
         return (resolved.OrderBy(asset => asset.SourcePath, StringComparer.Ordinal).ToList(),
             unresolved);
+    }
+
+    /// <summary>
+    /// Resolves symlinks across every existing path component (both ancestor directories
+    /// and the leaf entry) so containment checks cannot be bypassed by file or directory symlinks.
+    /// Returns null if a symlink loop or I/O error prevents canonicalization.
+    /// </summary>
+    internal static string? ResolveCanonicalPath(string path)
+    {
+        const int maxSymlinkHops = 40;
+        var current = Path.GetFullPath(path);
+        var hops = 0;
+
+        while (true)
+        {
+            var root = Path.GetPathRoot(current);
+            if (string.IsNullOrEmpty(root))
+                return current;
+
+            var remainder = current[root.Length..];
+            var segments = remainder.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+
+            var prefix = root;
+            var restarted = false;
+
+            for (var i = 0; i < segments.Length; i++)
+            {
+                var next = Path.Combine(prefix, segments[i]);
+                FileSystemInfo? fsi = null;
+                if (File.Exists(next))
+                {
+                    fsi = new FileInfo(next);
+                }
+                else if (Directory.Exists(next))
+                {
+                    fsi = new DirectoryInfo(next);
+                }
+                else
+                {
+                    var fi = new FileInfo(next);
+                    if (fi.LinkTarget is not null)
+                    {
+                        fsi = fi;
+                    }
+                    else
+                    {
+                        var di = new DirectoryInfo(next);
+                        if (di.LinkTarget is not null)
+                            fsi = di;
+                    }
+                }
+
+                if (fsi is null)
+                {
+                    prefix = next;
+                    for (var j = i + 1; j < segments.Length; j++)
+                        prefix = Path.Combine(prefix, segments[j]);
+                    return Path.GetFullPath(prefix);
+                }
+
+                if (fsi.LinkTarget is not null)
+                {
+                    if (++hops > maxSymlinkHops)
+                        return null;
+
+                    string target;
+                    try
+                    {
+                        var resolved = fsi.ResolveLinkTarget(returnFinalTarget: false);
+                        target = resolved is not null
+                            ? resolved.FullName
+                            : Path.IsPathRooted(fsi.LinkTarget)
+                                ? Path.GetFullPath(fsi.LinkTarget)
+                                : Path.GetFullPath(Path.Combine(prefix, fsi.LinkTarget));
+                    }
+                    catch (IOException)
+                    {
+                        return null;
+                    }
+
+                    for (var j = i + 1; j < segments.Length; j++)
+                        target = Path.Combine(target, segments[j]);
+
+                    current = Path.GetFullPath(target);
+                    restarted = true;
+                    break;
+                }
+
+                prefix = next;
+            }
+
+            if (!restarted)
+                return Path.GetFullPath(prefix);
+        }
     }
 
     private static string EnsureTrailingSeparator(string fullPath) =>

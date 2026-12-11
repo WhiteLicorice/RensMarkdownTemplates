@@ -981,8 +981,9 @@ public class PdfGenerationTests
 
         Assert.Equal(PdfGenerationStatus.Generated, manifest.GetResult("native")?.Status);
         Assert.Equal(PdfGenerationStatus.External, manifest.GetResult("bundled")?.Status);
-        var markdown = Assert.Single(runner.MarkdownInputs);
-        Assert.Contains("Native", markdown);
+        var pandoc = Assert.Single(runner.Invocations, c => c.Executable == toolchain.PandocPath);
+        Assert.Contains("-Mtitle=Native", pandoc.Args);
+        Assert.DoesNotContain("-Mtitle=Bundled", pandoc.Args);
     }
 
     [Fact]

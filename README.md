@@ -17,10 +17,12 @@ cross-repository credential. It is proprietary, not open source. See
 - Node.js and npm
 - Windows x64 or Linux x64
 
-The first build runs `npm ci --include=dev`, so user-level `omit=dev` npm settings never strip Mermaid CLI or Puppeteer. The generator downloads the pinned Pandoc and Tectonic
-archives after verifying their SHA-256 checksums. It keeps those tools, Puppeteer's
-browser, Tectonic's package cache, and generated-document state under the configured
-artifacts directory.
+The first build runs `npm ci --include=dev`, so user-level `omit=dev` npm settings never
+strip Mermaid CLI or Puppeteer. The generator downloads the pinned Pandoc and Tectonic
+archives after verifying their SHA-256 checksums. It keeps those downloaded tools and
+generated-document state under the configured `ArtifactsDirectory`, while Puppeteer's
+browser cache (`<pipeline-root>/artifacts/puppeteer`) and Tectonic's default package cache
+(`<pipeline-root>/artifacts/tectonic-cache`) live under the pipeline root.
 
 ## Render one document
 

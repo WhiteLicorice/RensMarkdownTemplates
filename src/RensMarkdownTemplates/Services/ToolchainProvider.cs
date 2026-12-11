@@ -153,7 +153,8 @@ public class ToolchainProvider : IToolchainProvider
         try
         {
             Directory.CreateDirectory(stagingRoot);
-            var lockFilePath = Path.Combine(stagingRoot, $"{rid}.lock");
+            var lockFilePath = GetLockFilePath(_artifactsDir, name, info.Version, rid);
+            Directory.CreateDirectory(Path.GetDirectoryName(lockFilePath)!);
             lockFile = await AcquireLockFileAsync(lockFilePath, ct);
 
             // Check cache (re-checked inside in-process and cross-process locks so concurrent callers reuse completed bootstrap)
@@ -309,6 +310,9 @@ public class ToolchainProvider : IToolchainProvider
         else TectonicPath = exePath;
     }
 
+    internal static string GetLockFilePath(string artifactsDir, string name, string version, string rid) =>
+        Path.GetFullPath(Path.Combine(artifactsDir, "pdf-toolchain", ".locks", $"{name}-{version}-{rid}.lock"));
+
     private static async Task<FileStream> AcquireLockFileAsync(string lockFilePath, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + CrossProcessLockTimeout;
@@ -323,7 +327,7 @@ public class ToolchainProvider : IToolchainProvider
                     FileAccess.ReadWrite,
                     FileShare.None,
                     bufferSize: 1,
-                    FileOptions.DeleteOnClose);
+                    FileOptions.None);
             }
             catch (IOException) when (DateTime.UtcNow < deadline)
             {
