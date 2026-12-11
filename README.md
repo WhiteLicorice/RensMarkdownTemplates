@@ -17,7 +17,7 @@ cross-repository credential. It is proprietary, not open source. See
 - Node.js and npm
 - Windows x64 or Linux x64
 
-The first build runs `npm ci`. The generator downloads the pinned Pandoc and Tectonic
+The first build runs `npm ci --include=dev`, so user-level `omit=dev` npm settings never strip Mermaid CLI or Puppeteer. The generator downloads the pinned Pandoc and Tectonic
 archives after verifying their SHA-256 checksums. It keeps those tools, Puppeteer's
 browser, Tectonic's package cache, and generated-document state under the configured
 artifacts directory.
@@ -113,6 +113,12 @@ pdf:
 The `pdf` block is optional. `pdf.template` selects a directory under `templates/` and
 defaults to `default`. Entries in `pdf.variables` become
 `$pdf.variables.<name>$` values in the Pandoc template.
+
+## License page
+
+Every PDF rendered from `templates/default/template.latex` ends with a standalone `License` page starting on a new page (`\clearpage`). It mirrors the course-material sections of `Ren-s-Courses/LICENSE.md` (Proprietary Nature, Course Materials, Disclaimer, and Limitation of Liability) and omits website source-code sections.
+
+The page is enabled by default. To omit it on a specific document, set `pdf.variables.omitLicense: true` in YAML frontmatter. When `Ren-s-Courses/LICENSE.md` changes, update the matching text in `templates/default/template.latex` manually and re-run the test suite.
 
 `downloadLink` is optional and exempts one document from generation. A document without
 it takes the default path, and the pipeline generates a native PDF. A document with it

@@ -16,7 +16,7 @@
           Inputs="$(MSBuildThisFileDirectory)..\..\package.json;$(MSBuildThisFileDirectory)..\..\package-lock.json"
           Outputs="$(MSBuildThisFileDirectory)..\..\node_modules\.rens-markdown-install.stamp">
     <Message Text="Restoring RensMarkdownTemplates Mermaid dependencies..." Importance="high" />
-    <Exec Command="npm ci" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." />
+    <Exec Command="npm ci --include=dev" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." />
     <Touch Files="$(MSBuildThisFileDirectory)..\..\node_modules\.rens-markdown-install.stamp" AlwaysCreate="true" />
   </Target>
 </Project>

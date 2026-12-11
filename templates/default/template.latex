@@ -435,4 +435,31 @@ $endif$
 \justifying
 $body$
 
+$if(pdf.variables.omitLicense)$
+$else$
+\clearpage
+\section*{License}
+
+Copyright \textcopyright{} 2026 Rene Andre Bedonia Jocsing. All rights reserved.
+
+\subsection*{1. Proprietary Nature}
+These materials are used within the BS in Computer Science curriculum at the University of the Philippines Visayas. They reach readers through the deployed course site and the PDFs it serves.
+
+\textbf{These materials are NOT Open Source.} They are distributed for personal study under the terms below.
+
+\subsection*{2. Course Materials}
+All content, including but not limited to lecture slides, lab manuals, assignments, exams, and documentation (``Course Materials''), is the intellectual property of the copyright holder.
+
+\begin{itemize}\tightlist
+  \item \textbf{You MAY, without asking:} Download and read the Course Materials. Give an unmodified copy to another person for their personal, private study.
+  \item \textbf{You MAY NOT, without explicit written consent from the copyright holder:} Modify the Course Materials. Present them as your own work, or remove or alter the attribution. Publish or post them anywhere, including any public website, mirror, or archive. Use them to teach, in any course, bootcamp, or training programme. Sell them, or include them in anything you sell.
+\end{itemize}
+
+\subsection*{3. Disclaimer}
+THIS CONTENT IS PROVIDED ``AS IS'' WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+\subsection*{4. Limitation of Liability}
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE CONTENT OR THE USE OR OTHER DEALINGS THEREIN.
+$endif$
+
 \end{document}
