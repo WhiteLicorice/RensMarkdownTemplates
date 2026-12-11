@@ -97,11 +97,11 @@ function Get-ReferencedMediaHash {
 
 $repositoryRootPath = (Resolve-Path -LiteralPath $RepositoryRoot).Path
 $pipelineRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$cliProject = Join-Path $pipelineRoot 'src\RensMarkdownTemplates.Cli\RensMarkdownTemplates.Cli.csproj'
-$cliDll = Join-Path $pipelineRoot 'src\RensMarkdownTemplates.Cli\bin\Release\net9.0\RensMarkdownTemplates.Cli.dll'
+$cliProject = [IO.Path]::Combine($pipelineRoot, 'src', 'RensMarkdownTemplates.Cli', 'RensMarkdownTemplates.Cli.csproj')
+$cliDll = [IO.Path]::Combine($pipelineRoot, 'src', 'RensMarkdownTemplates.Cli', 'bin', 'Release', 'net9.0', 'RensMarkdownTemplates.Cli.dll')
 $pdfIgnorePath = Join-Path $repositoryRootPath '.pdfignore'
 $cacheRoot = Join-Path $repositoryRootPath '.cache'
-$stateDirectory = Join-Path $cacheRoot 'md-to-pdf\state'
+$stateDirectory = [IO.Path]::Combine($cacheRoot, 'md-to-pdf', 'state')
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
 
 & dotnet build $cliProject --configuration Release

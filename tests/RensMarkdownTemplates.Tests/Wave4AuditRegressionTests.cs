@@ -120,7 +120,7 @@ public class Wave4AuditRegressionTests
             pdf:
               variables:
                 documentType: "Lab & Quiz #1 (100%)"
-                courseCode: CMSC 131
+                courseCode: FIXTURE 101
                 venue: |
                   ```{=latex}
                   \write18{pwn_fence}
@@ -276,7 +276,7 @@ public class Wave4AuditRegressionTests
             title: 'Safe Title & 100%'
             published: 2026-03-01
             tags:
-              - cmsc-131
+              - fixture-101
             math: '\write18{math_pwn}'
             author: '\write18{raw_author_pwn}'
             highlighting-macros: '\write18{hm_pwn}'
@@ -287,7 +287,7 @@ public class Wave4AuditRegressionTests
               - name: 'Alice \write18{auth_pwn} & Bob'
             pdf:
               variables:
-                courseCode: CMSC 131
+                courseCode: FIXTURE 101
             ---
 
             Intro text.
@@ -340,7 +340,7 @@ public class Wave4AuditRegressionTests
 
         // Legitimate metadata, syntax highlighting, and horizontal rules still work.
         Assert.Contains(@"Safe Title \& 100\%", tex);
-        Assert.Contains("CMSC 131", tex);
+        Assert.Contains("FIXTURE 101", tex);
         Assert.Contains(@"\newcommand{\KeywordTok}", preamble);
         Assert.Contains(@"\begin{Highlighting}", tex);
         Assert.Contains(@"\rule{0.5\linewidth}{0.5pt}", tex);

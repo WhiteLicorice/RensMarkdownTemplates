@@ -33,7 +33,7 @@ public class PdfGenerationTests
                 Template = "custom",
                 Variables = new Dictionary<string, object>
                 {
-                    ["courseLabel"] = "CMSC 131",
+                    ["courseLabel"] = "FIXTURE 101",
                     ["documentType"] = "Lab"
                 }
             }
@@ -42,7 +42,7 @@ public class PdfGenerationTests
         Assert.NotNull(fm.Pdf);
         Assert.Equal("custom", fm.Pdf.Template);
         Assert.NotNull(fm.Pdf.Variables);
-        Assert.Equal("CMSC 131", fm.Pdf.Variables["courseLabel"].ToString());
+        Assert.Equal("FIXTURE 101", fm.Pdf.Variables["courseLabel"].ToString());
         Assert.Equal("Lab", fm.Pdf.Variables["documentType"].ToString());
     }
 
@@ -416,9 +416,9 @@ public class PdfGenerationTests
         using var tempDir = new TempDirectory();
         await WriteMinimalPipelineAsync(tempDir.Path);
         var materials = Path.Combine(tempDir.Path, "Content", "Materials");
-        var nested = Path.Combine(materials, "cmsc-124", "lab0");
+        var nested = Path.Combine(materials, "fixture-124", "lab0");
         Directory.CreateDirectory(nested);
-        await File.WriteAllTextAsync(Path.Combine(nested, "cmsc-124-lab0.md"),
+        await File.WriteAllTextAsync(Path.Combine(nested, "fixture-124-lab0.md"),
             "---\ntitle: Nested lesson\npublished: 2026-03-01\n---\n\nBody\n");
 
         var toolchain = new RecordingToolchainProvider(tempDir.Path);
@@ -429,11 +429,11 @@ public class PdfGenerationTests
 
         await generator.RunAsync(NullLogger.Instance);
 
-        var generated = manifest.GetResult("cmsc-124-lab0");
+        var generated = manifest.GetResult("fixture-124-lab0");
         Assert.NotNull(generated);
         Assert.Equal(PdfGenerationStatus.Generated, generated.Status);
-        Assert.Null(manifest.GetResult("cmsc-124/lab0/cmsc-124-lab0"));
-        Assert.StartsWith("cmsc-124-lab0.", Path.GetFileName(generated.RelativeUrl!));
+        Assert.Null(manifest.GetResult("fixture-124/lab0/fixture-124-lab0"));
+        Assert.StartsWith("fixture-124-lab0.", Path.GetFileName(generated.RelativeUrl!));
     }
 
     [Fact]
@@ -442,11 +442,11 @@ public class PdfGenerationTests
         using var tempDir = new TempDirectory();
         await WriteMinimalPipelineAsync(tempDir.Path);
         var materials = Path.Combine(tempDir.Path, "Content", "Materials");
-        var nested = Path.Combine(materials, "cmsc-124", "lab0");
+        var nested = Path.Combine(materials, "fixture-124", "lab0");
         Directory.CreateDirectory(Path.Combine(nested, "media"));
         await File.WriteAllBytesAsync(Path.Combine(nested, "media", "figure-1.png"),
             [0x89, 0x50, 0x4E, 0x47]);
-        await File.WriteAllTextAsync(Path.Combine(nested, "cmsc-124-lab0.md"),
+        await File.WriteAllTextAsync(Path.Combine(nested, "fixture-124-lab0.md"),
             "---\ntitle: Nested lesson\npublished: 2026-03-01\n---\n\n![Shot](media/figure-1.png)\n");
 
         var toolchain = new RecordingToolchainProvider(tempDir.Path);
@@ -458,7 +458,7 @@ public class PdfGenerationTests
         await generator.RunAsync(NullLogger.Instance);
 
         Assert.Equal(PdfGenerationStatus.Generated,
-            manifest.GetResult("cmsc-124-lab0")?.Status);
+            manifest.GetResult("fixture-124-lab0")?.Status);
         var markdown = Assert.Single(runner.MarkdownInputs);
         Assert.DoesNotContain("](media/figure-1.png)", markdown);
         Assert.Matches(@"\]\(media/[0-9a-f]{8}-figure-1\.png\)", markdown);
@@ -470,8 +470,8 @@ public class PdfGenerationTests
         using var tempDir = new TempDirectory();
         await WriteMinimalPipelineAsync(tempDir.Path);
         var materials = Path.Combine(tempDir.Path, "Content", "Materials");
-        var first = Path.Combine(materials, "cmsc-124", "lab0", "lesson.md");
-        var second = Path.Combine(materials, "cmsc-124", "lab1", "lesson.md");
+        var first = Path.Combine(materials, "fixture-124", "lab0", "lesson.md");
+        var second = Path.Combine(materials, "fixture-124", "lab1", "lesson.md");
         Directory.CreateDirectory(Path.GetDirectoryName(first)!);
         Directory.CreateDirectory(Path.GetDirectoryName(second)!);
         await File.WriteAllTextAsync(first, "---\ntitle: First\npublished: 2026-03-01\n---\nBody\n");
@@ -501,7 +501,7 @@ public class PdfGenerationTests
         await File.WriteAllTextAsync(Path.Combine(tempDir.Path, ".mmdc.json"), "{}");
         await File.WriteAllTextAsync(Path.Combine(tempDir.Path, "package-lock.json"), "{}");
         await File.WriteAllTextAsync(Path.Combine(materials, "lesson.md"),
-            "---\ntitle: Lesson\nsubtitle: CMSC 124 Lab 0\npublished: 2026-03-01\nauthors:\n  - name: Full Author Name\n    nickname: Nickname\n---\n\nBody\n");
+            "---\ntitle: Lesson\nsubtitle: FIXTURE 124 Lab 0\npublished: 2026-03-01\nauthors:\n  - name: Full Author Name\n    nickname: Nickname\n---\n\nBody\n");
 
         var toolchain = new RecordingToolchainProvider(tempDir.Path);
         var runner = new RecordingPdfProcessRunner();
@@ -512,7 +512,7 @@ public class PdfGenerationTests
 
         var pandoc = Assert.Single(runner.Invocations,
             call => call.Executable == toolchain.PandocPath);
-        Assert.Contains("-Msubtitle=CMSC 124 Lab 0", pandoc.Args);
+        Assert.Contains("-Msubtitle=FIXTURE 124 Lab 0", pandoc.Args);
         Assert.Contains("-Mauthor=Full Author Name", pandoc.Args);
         Assert.DoesNotContain(pandoc.Args, arg => arg.Contains("Nickname", StringComparison.Ordinal));
     }
@@ -1135,22 +1135,22 @@ public class PdfGenerationTests
     }
 
     [Theory]
-    [InlineData(@"cmsc-125\lab-1", "lab-1")]
-    [InlineData(@"cmsc-125\lab-1\index", "lab-1")]
-    [InlineData(@"cmsc-125\week-1\lab-1\index", "lab-1")]
-    [InlineData(@"cmsc-125/week-1\lab-1\index", "lab-1")]
-    [InlineData(@"cmsc-125\-lab-1-\index", "-lab-1-")]
+    [InlineData(@"fixture-125\lab-1", "lab-1")]
+    [InlineData(@"fixture-125\lab-1\index", "lab-1")]
+    [InlineData(@"fixture-125\week-1\lab-1\index", "lab-1")]
+    [InlineData(@"fixture-125/week-1\lab-1\index", "lab-1")]
+    [InlineData(@"fixture-125\-lab-1-\index", "-lab-1-")]
     public void MaterialRouteUrlFor_NormalizesBackslashes(string rawPath, string expected)
     {
         Assert.Equal(expected, PdfGeneratorService.MaterialRouteUrlFor(rawPath));
     }
 
     [Theory]
-    [InlineData(@"cmsc-125\lab-1", "lab-1")]
-    [InlineData(@"cmsc-125\lab-1\index", "lab-1")]
-    [InlineData(@"cmsc-125\-lab-1-", "lab-1")]
-    [InlineData(@"cmsc-125\-lab-1-\index", "lab-1")]
-    [InlineData(@"cmsc-125/week-1\-lab-1-\index", "lab-1")]
+    [InlineData(@"fixture-125\lab-1", "lab-1")]
+    [InlineData(@"fixture-125\lab-1\index", "lab-1")]
+    [InlineData(@"fixture-125\-lab-1-", "lab-1")]
+    [InlineData(@"fixture-125\-lab-1-\index", "lab-1")]
+    [InlineData(@"fixture-125/week-1\-lab-1-\index", "lab-1")]
     public void MaterialSlugFor_NormalizesBackslashes(string rawPath, string expected)
     {
         Assert.Equal(expected, PdfGeneratorService.MaterialSlugFor(rawPath));

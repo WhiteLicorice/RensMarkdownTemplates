@@ -334,7 +334,7 @@ public class Wave2AuditRegressionTests
         await WriteMinimalPipelineAsync(tempDir.Path);
         var materials = Path.Combine(tempDir.Path, "Content", "Materials");
         await File.WriteAllTextAsync(Path.Combine(materials, "lesson.md"),
-            "---\ntitle: Vars\npublished: 2026-03-01\npdf:\n  variables:\n    courseCode: CMSC 131\n    omitLicense: true\n---\n\nBody\n");
+            "---\ntitle: Vars\npublished: 2026-03-01\npdf:\n  variables:\n    courseCode: FIXTURE 101\n    omitLicense: true\n---\n\nBody\n");
 
         var toolchain = new RecordingToolchainProvider(tempDir.Path);
         var runner = new RecordingPdfProcessRunner();
