@@ -32,6 +32,8 @@ public class ToolchainProvider : IToolchainProvider
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> BootstrapLocks = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
+    internal static TimeSpan CrossProcessLockTimeout { get; set; } = TimeSpan.FromMinutes(2);
+
     private readonly string _artifactsDir;
     private readonly string _contentRoot;
     private readonly string _pipelineRoot;
@@ -137,10 +139,12 @@ public class ToolchainProvider : IToolchainProvider
 
         var versionDir = Path.GetFullPath(Path.Combine(_artifactsDir, "pdf-toolchain", name, info.Version, rid));
         var exePath = Path.GetFullPath(Path.Combine(versionDir, archive.ExecutablePath));
+        var stagingRoot = Path.GetDirectoryName(versionDir)!;
 
         var toolLock = BootstrapLocks.GetOrAdd(versionDir, _ => new SemaphoreSlim(1, 1));
         await toolLock.WaitAsync(ct);
 
+        FileStream? lockFile = null;
         string? partialPath = null;
         string? archivePath = null;
         string? tempDir = null;
@@ -148,25 +152,18 @@ public class ToolchainProvider : IToolchainProvider
 
         try
         {
-            // Check cache (re-checked inside lock so concurrent callers reuse completed bootstrap)
-            if (File.Exists(exePath) && new FileInfo(exePath).Length > 0)
+            Directory.CreateDirectory(stagingRoot);
+            var lockFilePath = Path.Combine(stagingRoot, $"{rid}.lock");
+            lockFile = await AcquireLockFileAsync(lockFilePath, ct);
+
+            // Check cache (re-checked inside in-process and cross-process locks so concurrent callers reuse completed bootstrap)
+            if (IsExecutableReady(exePath))
             {
-                if (OperatingSystem.IsLinux())
-                {
-                    File.SetUnixFileMode(exePath,
-                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                        UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                        UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-                }
+                EnsureExecutableMode(exePath);
                 logger.LogDebug("Found cached {Tool} at {Path}", name, exePath);
-                if (name == "pandoc") PandocPath = exePath;
-                else TectonicPath = exePath;
+                AssignToolPath(name, exePath);
                 return true;
             }
-
-            // Stage downloads and extraction outside versionDir with unique per-run suffixes
-            var stagingRoot = Path.GetDirectoryName(versionDir)!;
-            Directory.CreateDirectory(stagingRoot);
 
             var runId = Guid.NewGuid().ToString("N")[..8];
             var ext = archive.Url.EndsWith(".zip") ? ".zip" : ".tar.gz";
@@ -248,6 +245,14 @@ public class ToolchainProvider : IToolchainProvider
                     UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             }
 
+            // Never delete an already-installed versionDir once exePath is present and non-empty.
+            if (IsExecutableReady(exePath))
+            {
+                EnsureExecutableMode(exePath);
+                AssignToolPath(name, exePath);
+                return true;
+            }
+
             // Atomically rename temp into final position
             if (Directory.Exists(versionDir))
                 Directory.Delete(versionDir, recursive: true);
@@ -278,7 +283,56 @@ public class ToolchainProvider : IToolchainProvider
                 try { if (File.Exists(archivePath)) File.Delete(archivePath); } catch { }
             if (!moved && tempDir is not null && Directory.Exists(tempDir))
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
+            if (lockFile is not null)
+                try { lockFile.Dispose(); } catch { }
             toolLock.Release();
+        }
+    }
+
+    private static bool IsExecutableReady(string exePath) =>
+        File.Exists(exePath) && new FileInfo(exePath).Length > 0;
+
+    private static void EnsureExecutableMode(string exePath)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            File.SetUnixFileMode(exePath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+    }
+
+    private void AssignToolPath(string name, string exePath)
+    {
+        if (name == "pandoc") PandocPath = exePath;
+        else TectonicPath = exePath;
+    }
+
+    private static async Task<FileStream> AcquireLockFileAsync(string lockFilePath, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + CrossProcessLockTimeout;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                return new FileStream(
+                    lockFilePath,
+                    FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite,
+                    FileShare.None,
+                    bufferSize: 1,
+                    FileOptions.DeleteOnClose);
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50, ct);
+            }
+            catch (UnauthorizedAccessException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50, ct);
+            }
         }
     }
 

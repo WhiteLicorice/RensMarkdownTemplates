@@ -46,6 +46,11 @@ local function rows_from(table_element)
   return rows
 end
 
+local function is_schedule_table(table_element)
+  local columns = #table_element.colspecs
+  return (columns == 6 or columns == 7) and #table_element.head.rows > 0
+end
+
 local function schedule_table(table_element, title)
   local columns = #table_element.colspecs
   local widths
@@ -252,16 +257,38 @@ transform_blocks = function(blocks)
         "<!-- landscape-end --> without a matching <!-- landscape-start -->"
       )
     elseif block.t == "Div" and has_class(block, "study-schedule") then
-      local title = nil
+      local pending_header = nil
       for _, child in ipairs(block.content) do
-        if child.t == "Header" and title == nil then
-          title = render_blocks({pandoc.Plain(child.content)})
+        if child.t == "Header" then
+          if pending_header ~= nil then
+            table.insert(output, pending_header)
+          end
+          pending_header = child
         elseif child.t == "Table" then
-          table.insert(output, ruled_table(child, title))
-          title = nil
+          if is_schedule_table(child) then
+            local title = nil
+            if pending_header ~= nil then
+              title = render_blocks({pandoc.Plain(pending_header.content)})
+              pending_header = nil
+            end
+            table.insert(output, ruled_table(child, title))
+          else
+            if pending_header ~= nil then
+              table.insert(output, pending_header)
+              pending_header = nil
+            end
+            table.insert(output, child)
+          end
         else
+          if pending_header ~= nil then
+            table.insert(output, pending_header)
+            pending_header = nil
+          end
           table.insert(output, child)
         end
+      end
+      if pending_header ~= nil then
+        table.insert(output, pending_header)
       end
       index = index + 1
     elseif block.t == "Div" then

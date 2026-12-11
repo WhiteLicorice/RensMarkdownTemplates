@@ -63,10 +63,7 @@ public class PdfGeneratorService
     private static readonly Regex FrontMatterBlock = new(
         @"\A(?:\uFEFF)?---\r?\n(?<yaml>.*?)\r?\n---\r?\n",
         RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex FencedCode = new(
-        @"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*\r?$|\z)",
-        RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex InlineCode = new(@"`[^`\n]*`", RegexOptions.Compiled);
+    private static readonly Regex WindowsDrivePath = new(@"^[A-Za-z]:[/\\]", RegexOptions.Compiled);
 
     public PdfGeneratorService(
         IToolchainProvider toolchain,
@@ -314,7 +311,7 @@ public class PdfGeneratorService
                     }
                     if (!builtKeys.Add(key))
                     {
-                        logger.LogWarning("Duplicate diagram key '{Key}' in {Url}; first declaration wins",
+                        logger.LogWarning("Duplicate diagram key '{Key}' in {Url}. First declaration wins.",
                             key, src.RouteUrl);
                         stepIdx += diagram.Steps.Count;
                         continue;
@@ -325,7 +322,7 @@ public class PdfGeneratorService
                     {
                         if (string.IsNullOrWhiteSpace(step.Mermaid))
                         {
-                            logger.LogWarning("Empty Mermaid step '{T}' in {Url} — failing doc",
+                            logger.LogWarning("Empty Mermaid step '{T}' in {Url}. Failing document.",
                                 step.Title, src.RouteUrl);
                             goto diagramFailed;
                         }
@@ -794,19 +791,129 @@ public class PdfGeneratorService
     }
 
     private static string ReplaceOutsideCode(string markdown, Func<string, string> transform) =>
-        ReplaceOutside(markdown, FencedCode, segment =>
-            ReplaceOutside(segment, InlineCode, transform));
+        ReplaceOutsideRanges(
+            markdown,
+            DiagramMarkers.GetFencedRanges(markdown, includeDelimiters: true),
+            segment => ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment), transform));
 
-    private static string ReplaceOutside(string text, Regex skipPattern, Func<string, string> transform)
+    private static string StripCode(string markdown)
     {
+        var sb = new StringBuilder(markdown.Length);
+        var fenced = DiagramMarkers.GetFencedRanges(markdown, includeDelimiters: true);
+        var last = 0;
+        foreach (var (start, end) in fenced)
+        {
+            if (start > last)
+                AppendWithoutInlineCode(sb, markdown[last..start]);
+            last = end;
+        }
+        if (last < markdown.Length)
+            AppendWithoutInlineCode(sb, markdown[last..]);
+        return sb.ToString();
+    }
+
+    private static void AppendWithoutInlineCode(StringBuilder sb, string segment)
+    {
+        var inline = GetInlineCodeRanges(segment);
+        var last = 0;
+        foreach (var (start, end) in inline)
+        {
+            if (start > last)
+                sb.Append(segment, last, start - last);
+            last = end;
+        }
+        if (last < segment.Length)
+            sb.Append(segment, last, segment.Length - last);
+    }
+
+    /// <summary>
+    /// CommonMark backtick-run-aware inline code span scanner. Handles multi-backtick
+    /// delimiters (e.g. ``code`` or ```code```), ignores backslash-escaped opening
+    /// backticks, and never crosses blank lines (paragraph boundaries).
+    /// </summary>
+    internal static List<(int start, int end)> GetInlineCodeRanges(string text)
+    {
+        var ranges = new List<(int, int)>();
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (text[i] == '`')
+            {
+                var backslashes = 0;
+                for (var b = i - 1; b >= 0 && text[b] == '\\'; b--)
+                    backslashes++;
+                if (backslashes % 2 == 1)
+                {
+                    i++;
+                    continue;
+                }
+
+                var openStart = i;
+                while (i < text.Length && text[i] == '`')
+                    i++;
+                var tickLen = i - openStart;
+
+                var search = i;
+                var closed = false;
+                while (search < text.Length)
+                {
+                    if (text[search] == '`')
+                    {
+                        var closeStart = search;
+                        while (search < text.Length && text[search] == '`')
+                            search++;
+                        if (search - closeStart == tickLen)
+                        {
+                            ranges.Add((openStart, search));
+                            i = search;
+                            closed = true;
+                            break;
+                        }
+                    }
+                    else if (text[search] == '\n')
+                    {
+                        var next = search + 1;
+                        while (next < text.Length && (text[next] == ' ' || text[next] == '\t'))
+                            next++;
+                        if (next < text.Length && text[next] == '\r')
+                            next++;
+                        if (next < text.Length && text[next] == '\n')
+                            break;
+                        search++;
+                    }
+                    else
+                    {
+                        search++;
+                    }
+                }
+
+                if (!closed)
+                    continue;
+            }
+            else
+            {
+                i++;
+            }
+        }
+        return ranges;
+    }
+
+    private static string ReplaceOutsideRanges(
+        string text,
+        IReadOnlyList<(int start, int end)> excludedRanges,
+        Func<string, string> transform)
+    {
+        if (excludedRanges.Count == 0)
+            return transform(text);
+
         var sb = new StringBuilder(text.Length);
         var lastIndex = 0;
-        foreach (Match match in skipPattern.Matches(text))
+        foreach (var (start, end) in excludedRanges)
         {
-            if (match.Index > lastIndex)
-                sb.Append(transform(text[lastIndex..match.Index]));
-            sb.Append(match.Value);
-            lastIndex = match.Index + match.Length;
+            if (start > lastIndex)
+                sb.Append(transform(text[lastIndex..start]));
+            sb.Append(text, start, end - start);
+            lastIndex = end;
         }
         if (lastIndex < text.Length)
             sb.Append(transform(text[lastIndex..]));
@@ -867,25 +974,7 @@ public class PdfGeneratorService
         if (!TryGetMappingChild(pdfMap, "variables", out var varsNode) || varsNode is not YamlMappingNode varsMap)
             return fmBlock;
 
-        var changed = false;
-        foreach (var entry in varsMap.Children)
-        {
-            if (entry.Value is not YamlScalarNode scalar || string.IsNullOrEmpty(scalar.Value))
-                continue;
-
-            if (scalar.Style == ScalarStyle.Plain &&
-                (bool.TryParse(scalar.Value, out _) ||
-                 string.Equals(scalar.Value, "null", StringComparison.OrdinalIgnoreCase) ||
-                 scalar.Value == "~"))
-                continue;
-
-            if (scalar.Value.IndexOfAny(LatexSpecialChars) < 0)
-                continue;
-
-            scalar.Value = EscapeLatex(scalar.Value);
-            scalar.Style = ScalarStyle.SingleQuoted;
-            changed = true;
-        }
+        var changed = EscapeYamlNode(varsMap);
 
         if (!changed)
             return fmBlock;
@@ -904,6 +993,51 @@ public class PdfGeneratorService
             serialized = serialized.Replace("\n", newline);
 
         return $"{bom}---{newline}{serialized}---{newline}";
+    }
+
+    internal static string EscapeLatexOutsideInlineCode(string value) =>
+        ReplaceOutsideRanges(value, GetInlineCodeRanges(value), EscapeLatex);
+
+    private static bool EscapeYamlNode(YamlNode node)
+    {
+        switch (node)
+        {
+            case YamlScalarNode scalar:
+                if (string.IsNullOrEmpty(scalar.Value))
+                    return false;
+
+                if (scalar.Style == ScalarStyle.Plain &&
+                    (bool.TryParse(scalar.Value, out _) ||
+                     string.Equals(scalar.Value, "null", StringComparison.OrdinalIgnoreCase) ||
+                     scalar.Value == "~"))
+                    return false;
+
+                if (scalar.Value.IndexOfAny(LatexSpecialChars) < 0)
+                    return false;
+
+                var escaped = EscapeLatexOutsideInlineCode(scalar.Value);
+                if (string.Equals(escaped, scalar.Value, StringComparison.Ordinal))
+                    return false;
+
+                scalar.Value = escaped;
+                scalar.Style = ScalarStyle.SingleQuoted;
+                return true;
+
+            case YamlMappingNode mapping:
+                var mapChanged = false;
+                foreach (var entry in mapping.Children)
+                    mapChanged |= EscapeYamlNode(entry.Value);
+                return mapChanged;
+
+            case YamlSequenceNode sequence:
+                var seqChanged = false;
+                foreach (var item in sequence.Children)
+                    seqChanged |= EscapeYamlNode(item);
+                return seqChanged;
+
+            default:
+                return false;
+        }
     }
 
     private static bool TryGetMappingChild(YamlMappingNode mapping, string key, out YamlNode? value)
@@ -965,7 +1099,7 @@ public class PdfGeneratorService
         // Code samples that happen to contain image syntax are prose about Markdown,
         // not pictures to stage, and a made-up path inside one would otherwise fail
         // the document. Drop code before looking for references.
-        var prose = InlineCode.Replace(FencedCode.Replace(body, ""), "");
+        var prose = StripCode(body);
 
         var references = ImgSrc.Matches(prose).Select(match => match.Groups["path"].Value)
             .Concat(MarkdownImage.Matches(prose).Select(match => match.Groups["path"].Value));
@@ -973,6 +1107,11 @@ public class PdfGeneratorService
         var seenReferences = new HashSet<string>(StringComparer.Ordinal);
         var unresolved = new List<string>();
         var sourceDirectory = Path.GetDirectoryName(sourceFile)!;
+        var wwwrootRoot = EnsureTrailingSeparator(Path.GetFullPath(Path.Combine(_contentRoot, "wwwroot")));
+        var contentRoot = EnsureTrailingSeparator(Path.GetFullPath(_contentRoot));
+        var pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
 
         foreach (var reference in references)
         {
@@ -984,6 +1123,14 @@ public class PdfGeneratorService
             if (string.IsNullOrWhiteSpace(strippedDecoded))
                 continue;
 
+            // Reject UNC / protocol-relative paths (//...) and Windows drive-letter paths (C:/..., C:\...).
+            if (strippedDecoded.StartsWith("//", StringComparison.Ordinal) ||
+                WindowsDrivePath.IsMatch(strippedDecoded))
+            {
+                unresolved.Add(reference);
+                continue;
+            }
+
             // Remote images are never fetched, so they cannot be staged either.
             // Guard leading '/' so POSIX root-relative paths resolve against wwwroot.
             if (!strippedDecoded.StartsWith('/') &&
@@ -994,9 +1141,12 @@ public class PdfGeneratorService
                 continue;
             }
 
-            IEnumerable<string> CandidatesFor(string path) => path.StartsWith('/')
-                ? [Path.Combine(_contentRoot, "wwwroot", path.TrimStart('/'))]
-                : [Path.Combine(sourceDirectory, path), Path.Combine(_contentRoot, "wwwroot", path)];
+            IEnumerable<(string FullPath, string AllowedRoot)> CandidatesFor(string path) => path.StartsWith('/')
+                ? [(Path.GetFullPath(Path.Combine(_contentRoot, "wwwroot", path.TrimStart('/'))), wwwrootRoot)]
+                : [
+                    (Path.GetFullPath(Path.Combine(sourceDirectory, path)), contentRoot),
+                    (Path.GetFullPath(Path.Combine(_contentRoot, "wwwroot", path)), contentRoot)
+                ];
 
             // Try the full decoded path first (supporting literal '#' in local filenames
             // such as "my figure #1.final.png"), then fall back to stripping query/fragment.
@@ -1005,7 +1155,8 @@ public class PdfGeneratorService
                 : CandidatesFor(rawDecoded).Concat(CandidatesFor(strippedDecoded));
 
             var match = candidates
-                .Select(Path.GetFullPath)
+                .Where(candidate => candidate.FullPath.StartsWith(candidate.AllowedRoot, pathComparison))
+                .Select(candidate => candidate.FullPath)
                 .FirstOrDefault(File.Exists);
 
             if (match is null)
@@ -1017,6 +1168,11 @@ public class PdfGeneratorService
         return (resolved.OrderBy(asset => asset.SourcePath, StringComparer.Ordinal).ToList(),
             unresolved);
     }
+
+    private static string EnsureTrailingSeparator(string fullPath) =>
+        fullPath.EndsWith(Path.DirectorySeparatorChar) || fullPath.EndsWith(Path.AltDirectorySeparatorChar)
+            ? fullPath
+            : fullPath + Path.DirectorySeparatorChar;
 
     /// <summary>
     /// Splits the material directory into documents this pipeline generates and documents

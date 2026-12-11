@@ -21,18 +21,19 @@ public static class DiagramMarkers
     /// fences (≤3 spaces), tilde fences, and unclosed fences are all handled correctly.
     /// Markers inside these ranges are ignored by FindReferencedKeys and Substitute.
     /// </summary>
-    internal static List<(int start, int end)> GetFencedRanges(string text)
+    internal static List<(int start, int end)> GetFencedRanges(string text, bool includeDelimiters = false)
     {
         var ranges = new List<(int, int)>();
         int pos = 0;
         bool inFence = false;
         char fenceChar = '\0';
         int fenceLen = 0;
-        int contentStart = 0;
+        int rangeStart = 0;
 
         while (pos < text.Length)
         {
             int lineEnd = text.IndexOf('\n', pos);
+            int nextPos = (lineEnd >= 0) ? lineEnd + 1 : text.Length;
             int lineLen = (lineEnd >= 0 ? lineEnd : text.Length) - pos;
 
             // Exclude \r from line content for CRLF
@@ -62,7 +63,7 @@ public static class DiagramMarkers
                             inFence = true;
                             fenceChar = c;
                             fenceLen = runLen;
-                            contentStart = (lineEnd >= 0) ? lineEnd + 1 : text.Length;
+                            rangeStart = includeDelimiters ? pos : nextPos;
                         }
                     }
                 }
@@ -73,17 +74,17 @@ public static class DiagramMarkers
                 {
                     if (IsFenceCloser(line, indent, fenceChar, fenceLen))
                     {
-                        ranges.Add((contentStart, pos));
+                        ranges.Add((rangeStart, includeDelimiters ? nextPos : pos));
                         inFence = false;
                     }
                 }
             }
 
-            pos = (lineEnd >= 0) ? lineEnd + 1 : text.Length;
+            pos = nextPos;
         }
 
         if (inFence)
-            ranges.Add((contentStart, text.Length));
+            ranges.Add((rangeStart, text.Length));
 
         return ranges;
     }
