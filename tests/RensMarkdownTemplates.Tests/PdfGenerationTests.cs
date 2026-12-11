@@ -741,11 +741,13 @@ public class PdfGenerationTests
         var src = MakeMaterialSource("---\ntitle: Test\npublished: 2026-01-01\n---\nBody");
         src.MediaPaths.Add(new MediaAsset("my figure #1.final.png", image));
 
-        MakeGenerator().StageMedia(src, workDir,
-            "![Shot](my figure #1.final.png)\n", new CollectingLogger());
+        var result = MakeGenerator().StageMedia(src, workDir,
+            "![Shot](<my figure #1.final.png>)\n", new CollectingLogger());
 
         var staged = Path.GetFileName(Directory.GetFiles(Path.Combine(workDir, "media")).Single());
         Assert.Matches("^[0-9a-f]{8}-[A-Za-z0-9_-]+\\.png$", staged);
+        Assert.DoesNotContain("my figure #1.final.png", result);
+        Assert.Contains($"![Shot](<media/{staged}>)", result);
     }
 
     [Fact]

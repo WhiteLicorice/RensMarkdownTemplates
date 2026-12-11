@@ -89,33 +89,18 @@ if (!File.Exists(generated))
 
 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var temporaryOutput = output + $".{Guid.NewGuid():N}.tmp";
-File.Copy(generated, temporaryOutput, overwrite: true);
-File.Move(temporaryOutput, output, overwrite: true);
+try
+{
+    File.Copy(generated, temporaryOutput, overwrite: true);
+    File.Move(temporaryOutput, output, overwrite: true);
+}
+catch
+{
+    try { if (File.Exists(temporaryOutput)) File.Delete(temporaryOutput); } catch { }
+    throw;
+}
 Console.WriteLine(output);
 return 0;
-
-static Dictionary<string, string> ParseArguments(string[] arguments)
-{
-    var parsed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    for (var index = 0; index < arguments.Length; index++)
-    {
-        var argument = arguments[index];
-        if (!argument.StartsWith("--", StringComparison.Ordinal))
-            throw new ArgumentException($"Unexpected argument: {argument}");
-
-        var key = argument[2..];
-        if (key == "force")
-        {
-            parsed[key] = "true";
-            continue;
-        }
-
-        if (++index >= arguments.Length)
-            throw new ArgumentException($"Missing value for --{key}.");
-        parsed[key] = arguments[index];
-    }
-    return parsed;
-}
 
 static string? FindGitRoot(string start)
 {
@@ -138,4 +123,30 @@ static void PrintUsage()
 {
     Console.WriteLine("RensMarkdownTemplates");
     Console.WriteLine("  render --input FILE --output FILE [--content-root DIR] [--cache-root DIR] [--pipeline-root DIR] [--force]");
+}
+
+public partial class Program
+{
+    internal static Dictionary<string, string> ParseArguments(string[] arguments)
+    {
+        var parsed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            var argument = arguments[index];
+            if (!argument.StartsWith("--", StringComparison.Ordinal))
+                throw new ArgumentException($"Unexpected argument: {argument}");
+
+            var key = argument[2..];
+            if (string.Equals(key, "force", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed[key] = "true";
+                continue;
+            }
+
+            if (++index >= arguments.Length)
+                throw new ArgumentException($"Missing value for --{key}.");
+            parsed[key] = arguments[index];
+        }
+        return parsed;
+    }
 }

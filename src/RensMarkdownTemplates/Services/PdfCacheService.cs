@@ -103,11 +103,19 @@ public class PdfCacheService : IPdfCacheService
         var stateFile = StatePath(slug);
         Directory.CreateDirectory(_stateDir);
 
-        // Atomic write via temp file
-        var tmp = stateFile + ".tmp";
+        // Atomic write via per-run unique temp file
+        var tmp = $"{stateFile}.{Guid.NewGuid().ToString("N")[..8]}.tmp";
         var json = JsonSerializer.Serialize(state, JsonOpts);
-        await File.WriteAllTextAsync(tmp, json);
-        File.Move(tmp, stateFile, overwrite: true);
+        try
+        {
+            await File.WriteAllTextAsync(tmp, json);
+            File.Move(tmp, stateFile, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            throw;
+        }
 
         logger.LogDebug("Cache recorded {Slug}: {Url}", slug, generatedUrl);
     }

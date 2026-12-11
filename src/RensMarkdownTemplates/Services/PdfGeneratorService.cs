@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 using RensMarkdownTemplates;
 using RensMarkdownTemplates.Models;
 using Microsoft.Extensions.Logging;
+using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -56,8 +58,8 @@ public class PdfGeneratorService
     internal const string CacheDirectoryEnvironmentVariable = "PDF_TECTONIC_CACHE_DIR";
 
     private static readonly Regex ValidTemplate = new(@"^[a-z0-9][a-z0-9_-]*$", RegexOptions.Compiled);
-    private static readonly Regex ImgSrc = new(@"<img[^>]+src=""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex MarkdownImage = new(@"!\[[^\]]*\]\((?:<)?([^\s)>]+)", RegexOptions.Compiled);
+    private static readonly Regex ImgSrc = new(@"<img[^>]+src=""(?<path>[^""]+)""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex MarkdownImage = new(@"!\[[^\]]*\]\((?:<(?<path>[^>\r\n]+)>|(?<path>[^\s)]+))", RegexOptions.Compiled);
     private static readonly Regex FrontMatterBlock = new(
         @"\A(?:\uFEFF)?---\r?\n(?<yaml>.*?)\r?\n---\r?\n",
         RegexOptions.Singleline | RegexOptions.Compiled);
@@ -282,7 +284,7 @@ public class PdfGeneratorService
         }
 
         // Isolated work directory
-        var workDir = Path.Combine(_toolchain.WorkDirectory, slug, fingerprint[..12]);
+        var workDir = Path.Combine(_toolchain.WorkDirectory, slug, $"{fingerprint[..12]}-{Guid.NewGuid().ToString("N")[..8]}");
         try { Directory.CreateDirectory(workDir); } catch { }
 
         try
@@ -394,9 +396,17 @@ public class PdfGeneratorService
             Directory.CreateDirectory(_toolchain.OutputDirectory);
 
             var tmpFinal = finalPath + $".{Guid.NewGuid():N}.tmp";
-            if (File.Exists(tmpFinal)) File.Delete(tmpFinal);
-            File.Move(tectonicOutput, tmpFinal);
-            File.Move(tmpFinal, finalPath, overwrite: true);
+            try
+            {
+                if (File.Exists(tmpFinal)) File.Delete(tmpFinal);
+                File.Move(tectonicOutput, tmpFinal);
+                File.Move(tmpFinal, finalPath, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tmpFinal)) File.Delete(tmpFinal); } catch { }
+                throw;
+            }
 
             // Record cache
             var genUrl = $"pdfs/{pdfName}";
@@ -504,17 +514,6 @@ public class PdfGeneratorService
         foreach (var t in src.FrontMatter.Tags)
             args.Add($"-Mtags={t}");
 
-        // Pass PdfConfig variables as nested metadata (pdf.variables.*)
-        if (src.FrontMatter.Pdf?.Variables is { } pdfVars)
-        {
-            foreach (var (key, value) in pdfVars)
-            {
-                if (value is null) continue;
-                var v = value is string s ? s : value.ToString();
-                if (!string.IsNullOrWhiteSpace(v))
-                    args.Add($"-Mpdf.variables.{key}={v}");
-            }
-        }
 
         // Resource path: source directory, media directories, work dir
         var srcDir = Path.GetDirectoryName(src.SourcePath) ?? ".";
@@ -730,8 +729,8 @@ public class PdfGeneratorService
 
     internal string BuildAugmentedMarkdown(MaterialSource src, Dictionary<string, string> sectionsByKey, ILogger logger)
     {
-        // Keep frontmatter intact
-        var fmBlock = src.RawMarkdown[..src.BodyStart];
+        // Keep frontmatter intact, escaping LaTeX specials in pdf.variables.* strings
+        var fmBlock = EscapeFrontMatterPdfVariables(src.RawMarkdown[..src.BodyStart]);
 
         // Substitute markers in body with diagram sections
         var augmentedBody = DiagramMarkers.Substitute(src.BodyMarkdown, key =>
@@ -780,7 +779,7 @@ public class PdfGeneratorService
 
         string Rewrite(Match match)
         {
-            var group = match.Groups[1];
+            var group = match.Groups["path"];
             if (!stagedByReference.TryGetValue(group.Value, out var staged))
                 return match.Value;
 
@@ -790,7 +789,136 @@ public class PdfGeneratorService
             return match.Value[..start] + staged + match.Value[(start + group.Length)..];
         }
 
-        return ImgSrc.Replace(MarkdownImage.Replace(markdown, Rewrite), Rewrite);
+        return ReplaceOutsideCode(markdown,
+            segment => ImgSrc.Replace(MarkdownImage.Replace(segment, Rewrite), Rewrite));
+    }
+
+    private static string ReplaceOutsideCode(string markdown, Func<string, string> transform) =>
+        ReplaceOutside(markdown, FencedCode, segment =>
+            ReplaceOutside(segment, InlineCode, transform));
+
+    private static string ReplaceOutside(string text, Regex skipPattern, Func<string, string> transform)
+    {
+        var sb = new StringBuilder(text.Length);
+        var lastIndex = 0;
+        foreach (Match match in skipPattern.Matches(text))
+        {
+            if (match.Index > lastIndex)
+                sb.Append(transform(text[lastIndex..match.Index]));
+            sb.Append(match.Value);
+            lastIndex = match.Index + match.Length;
+        }
+        if (lastIndex < text.Length)
+            sb.Append(transform(text[lastIndex..]));
+        return sb.ToString();
+    }
+
+    private static readonly char[] LatexSpecialChars = ['\\', '{', '}', '&', '%', '$', '#', '_', '~', '^'];
+
+    internal static string EscapeLatex(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            switch (ch)
+            {
+                case '\\': sb.Append(@"\textbackslash{}"); break;
+                case '{': sb.Append(@"\{"); break;
+                case '}': sb.Append(@"\}"); break;
+                case '&': sb.Append(@"\&"); break;
+                case '%': sb.Append(@"\%"); break;
+                case '$': sb.Append(@"\$"); break;
+                case '#': sb.Append(@"\#"); break;
+                case '_': sb.Append(@"\_"); break;
+                case '~': sb.Append(@"\textasciitilde{}"); break;
+                case '^': sb.Append(@"\textasciicircum{}"); break;
+                default: sb.Append(ch); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string EscapeFrontMatterPdfVariables(string fmBlock)
+    {
+        if (string.IsNullOrEmpty(fmBlock))
+            return fmBlock;
+
+        var match = FrontMatterBlock.Match(fmBlock);
+        if (!match.Success)
+            return fmBlock;
+
+        var yaml = new YamlStream();
+        try
+        {
+            using var reader = new StringReader(match.Groups["yaml"].Value);
+            yaml.Load(reader);
+        }
+        catch
+        {
+            return fmBlock;
+        }
+
+        if (yaml.Documents.Count == 0 || yaml.Documents[0].RootNode is not YamlMappingNode root)
+            return fmBlock;
+
+        if (!TryGetMappingChild(root, "pdf", out var pdfNode) || pdfNode is not YamlMappingNode pdfMap)
+            return fmBlock;
+
+        if (!TryGetMappingChild(pdfMap, "variables", out var varsNode) || varsNode is not YamlMappingNode varsMap)
+            return fmBlock;
+
+        var changed = false;
+        foreach (var entry in varsMap.Children)
+        {
+            if (entry.Value is not YamlScalarNode scalar || string.IsNullOrEmpty(scalar.Value))
+                continue;
+
+            if (scalar.Style == ScalarStyle.Plain &&
+                (bool.TryParse(scalar.Value, out _) ||
+                 string.Equals(scalar.Value, "null", StringComparison.OrdinalIgnoreCase) ||
+                 scalar.Value == "~"))
+                continue;
+
+            if (scalar.Value.IndexOfAny(LatexSpecialChars) < 0)
+                continue;
+
+            scalar.Value = EscapeLatex(scalar.Value);
+            scalar.Style = ScalarStyle.SingleQuoted;
+            changed = true;
+        }
+
+        if (!changed)
+            return fmBlock;
+
+        using var writer = new StringWriter();
+        yaml.Save(writer, assignAnchors: false);
+        var serialized = writer.ToString().Replace("\r\n", "\n");
+        if (serialized.EndsWith("...\n", StringComparison.Ordinal))
+            serialized = serialized[..^"...\n".Length];
+        if (!serialized.EndsWith('\n'))
+            serialized += "\n";
+
+        var newline = fmBlock.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var bom = fmBlock.StartsWith('\uFEFF') ? "\uFEFF" : "";
+        if (newline != "\n")
+            serialized = serialized.Replace("\n", newline);
+
+        return $"{bom}---{newline}{serialized}---{newline}";
+    }
+
+    private static bool TryGetMappingChild(YamlMappingNode mapping, string key, out YamlNode? value)
+    {
+        foreach (var entry in mapping.Children)
+        {
+            if (entry.Key is YamlScalarNode scalar &&
+                string.Equals(scalar.Value, key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = entry.Value;
+                return true;
+            }
+        }
+        value = null;
+        return false;
     }
 
     /// <summary>
@@ -839,8 +967,8 @@ public class PdfGeneratorService
         // the document. Drop code before looking for references.
         var prose = InlineCode.Replace(FencedCode.Replace(body, ""), "");
 
-        var references = ImgSrc.Matches(prose).Select(match => match.Groups[1].Value)
-            .Concat(MarkdownImage.Matches(prose).Select(match => match.Groups[1].Value));
+        var references = ImgSrc.Matches(prose).Select(match => match.Groups["path"].Value)
+            .Concat(MarkdownImage.Matches(prose).Select(match => match.Groups["path"].Value));
         var resolved = new List<MediaAsset>();
         var seenReferences = new HashSet<string>(StringComparer.Ordinal);
         var unresolved = new List<string>();
@@ -851,24 +979,30 @@ public class PdfGeneratorService
             if (!seenReferences.Add(reference))
                 continue;
 
-            var decoded = Uri.UnescapeDataString(reference.Split('#', '?')[0]);
-            if (string.IsNullOrWhiteSpace(decoded))
+            var rawDecoded = Uri.UnescapeDataString(reference).Replace('\\', '/');
+            var strippedDecoded = Uri.UnescapeDataString(reference.Split('#', '?')[0]).Replace('\\', '/');
+            if (string.IsNullOrWhiteSpace(strippedDecoded))
                 continue;
 
             // Remote images are never fetched, so they cannot be staged either.
-            if (Uri.TryCreate(decoded, UriKind.Absolute, out _))
+            // Guard leading '/' so POSIX root-relative paths resolve against wwwroot.
+            if (!strippedDecoded.StartsWith('/') &&
+                Uri.TryCreate(strippedDecoded, UriKind.Absolute, out var uri) &&
+                (!uri.IsFile || strippedDecoded.StartsWith("file:", StringComparison.OrdinalIgnoreCase)))
             {
                 unresolved.Add(reference);
                 continue;
             }
 
-            var candidates = decoded.StartsWith('/')
-                ? new[] { Path.Combine(_contentRoot, "wwwroot", decoded.TrimStart('/')) }
-                : new[]
-                {
-                    Path.Combine(sourceDirectory, decoded),
-                    Path.Combine(_contentRoot, "wwwroot", decoded)
-                };
+            IEnumerable<string> CandidatesFor(string path) => path.StartsWith('/')
+                ? [Path.Combine(_contentRoot, "wwwroot", path.TrimStart('/'))]
+                : [Path.Combine(sourceDirectory, path), Path.Combine(_contentRoot, "wwwroot", path)];
+
+            // Try the full decoded path first (supporting literal '#' in local filenames
+            // such as "my figure #1.final.png"), then fall back to stripping query/fragment.
+            var candidates = string.Equals(rawDecoded, strippedDecoded, StringComparison.Ordinal)
+                ? CandidatesFor(strippedDecoded)
+                : CandidatesFor(rawDecoded).Concat(CandidatesFor(strippedDecoded));
 
             var match = candidates
                 .Select(Path.GetFullPath)

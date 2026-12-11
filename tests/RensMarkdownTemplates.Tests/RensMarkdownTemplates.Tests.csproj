@@ -14,5 +14,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\RensMarkdownTemplates\RensMarkdownTemplates.csproj" />
+    <ProjectReference Include="..\..\src\RensMarkdownTemplates.Cli\RensMarkdownTemplates.Cli.csproj" />
   </ItemGroup>
 </Project>

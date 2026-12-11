@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="RensMarkdownTemplates.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="9.0.7" />
     <ProjectReference Include="..\RensMarkdownTemplates\RensMarkdownTemplates.csproj" />
   </ItemGroup>

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -28,10 +29,14 @@ public interface IToolchainProvider
 
 public class ToolchainProvider : IToolchainProvider
 {
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> BootstrapLocks = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
     private readonly string _artifactsDir;
     private readonly string _contentRoot;
     private readonly string _pipelineRoot;
     private readonly string _outputDirectory;
+    private readonly Func<HttpClient> _httpClientFactory;
 
     public ToolchainProvider(string contentRootPath)
         : this(new PdfGeneratorOptions
@@ -43,11 +48,17 @@ public class ToolchainProvider : IToolchainProvider
     }
 
     public ToolchainProvider(PdfGeneratorOptions options)
+        : this(options, () => new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+    {
+    }
+
+    internal ToolchainProvider(PdfGeneratorOptions options, Func<HttpClient> httpClientFactory)
     {
         _contentRoot = Path.GetFullPath(options.ContentRoot);
         _pipelineRoot = Path.GetFullPath(options.PipelineRoot);
         _artifactsDir = options.ResolveArtifactsDirectory();
         _outputDirectory = options.ResolveOutputDirectory();
+        _httpClientFactory = httpClientFactory;
     }
 
     public string RuntimeIdentifier =>
@@ -115,7 +126,7 @@ public class ToolchainProvider : IToolchainProvider
         }
     }
 
-    private async Task<bool> BootstrapToolAsync(string name, ToolInfo info, string rid,
+    internal async Task<bool> BootstrapToolAsync(string name, ToolInfo info, string rid,
         ILogger logger, CancellationToken ct)
     {
         if (!info.Archives.TryGetValue(rid, out var archive))
@@ -124,86 +135,93 @@ public class ToolchainProvider : IToolchainProvider
             return false;
         }
 
-        var versionDir = Path.Combine(_artifactsDir, "pdf-toolchain", name, info.Version, rid);
+        var versionDir = Path.GetFullPath(Path.Combine(_artifactsDir, "pdf-toolchain", name, info.Version, rid));
         var exePath = Path.GetFullPath(Path.Combine(versionDir, archive.ExecutablePath));
 
-        // Check cache
-        if (File.Exists(exePath) && new FileInfo(exePath).Length > 0)
-        {
-            if (OperatingSystem.IsLinux())
-            {
-                File.SetUnixFileMode(exePath,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-            }
-            logger.LogDebug("Found cached {Tool} at {Path}", name, exePath);
-            if (name == "pandoc") PandocPath = exePath;
-            else TectonicPath = exePath;
-            return true;
-        }
+        var toolLock = BootstrapLocks.GetOrAdd(versionDir, _ => new SemaphoreSlim(1, 1));
+        await toolLock.WaitAsync(ct);
 
-        // Download with retry
-        var downloadDir = Path.Combine(_artifactsDir, "pdf-toolchain", name, info.Version, rid);
-        Directory.CreateDirectory(downloadDir);
+        string? partialPath = null;
+        string? archivePath = null;
+        string? tempDir = null;
+        var moved = false;
 
-        var ext = archive.Url.EndsWith(".zip") ? ".zip" : ".tar.gz";
-        var partialPath = Path.Combine(downloadDir, $"download{ext}.partial");
-        var archivePath = Path.Combine(downloadDir, $"archive{ext}");
-
-        logger.LogInformation("Downloading {Tool} {Version}...", name, info.Version);
-
-        bool downloaded = false;
-        for (int attempt = 0; attempt < 2; attempt++)
-        {
-            try
-            {
-                using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-                var response = await client.GetAsync(archive.Url,
-                    HttpCompletionOption.ResponseHeadersRead, ct);
-                response.EnsureSuccessStatusCode();
-
-                await using var src = await response.Content.ReadAsStreamAsync(ct);
-                await using var dst = File.Create(partialPath);
-                await src.CopyToAsync(dst, ct);
-                downloaded = true;
-                break;
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                logger.LogWarning("Download attempt {A} timed out for {Tool}", attempt + 1, name);
-                if (attempt == 0) continue;
-            }
-            catch (Exception ex) when (attempt == 0)
-            {
-                logger.LogWarning(ex, "Download attempt 1 failed for {Tool}, retrying", name);
-            }
-        }
-
-        if (!downloaded)
-        {
-            logger.LogWarning("Failed to download {Tool} after retries", name);
-            return false;
-        }
-
-        // Verify SHA-256
-        var hash = await ComputeSha256Async(partialPath, ct);
-        if (!string.Equals(hash, archive.Sha256, StringComparison.OrdinalIgnoreCase))
-        {
-            try { File.Delete(partialPath); } catch { }
-            logger.LogWarning("SHA-256 mismatch for {Tool}: expected {Expected} got {Actual}",
-                name, archive.Sha256, hash);
-            return false;
-        }
-
-        // Rename partial → archive
-        try { File.Delete(archivePath); } catch { }
-        File.Move(partialPath, archivePath);
-
-        // Extract to temp sibling dir
-        var tempDir = downloadDir + ".tmp." + Guid.NewGuid().ToString("N")[..8];
         try
         {
+            // Check cache (re-checked inside lock so concurrent callers reuse completed bootstrap)
+            if (File.Exists(exePath) && new FileInfo(exePath).Length > 0)
+            {
+                if (OperatingSystem.IsLinux())
+                {
+                    File.SetUnixFileMode(exePath,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                        UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                        UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                }
+                logger.LogDebug("Found cached {Tool} at {Path}", name, exePath);
+                if (name == "pandoc") PandocPath = exePath;
+                else TectonicPath = exePath;
+                return true;
+            }
+
+            // Stage downloads and extraction outside versionDir with unique per-run suffixes
+            var stagingRoot = Path.GetDirectoryName(versionDir)!;
+            Directory.CreateDirectory(stagingRoot);
+
+            var runId = Guid.NewGuid().ToString("N")[..8];
+            var ext = archive.Url.EndsWith(".zip") ? ".zip" : ".tar.gz";
+            partialPath = Path.Combine(stagingRoot, $"{rid}.{runId}{ext}.partial");
+            archivePath = Path.Combine(stagingRoot, $"{rid}.{runId}{ext}");
+            tempDir = Path.Combine(stagingRoot, $"{rid}.tmp.{runId}");
+
+            logger.LogInformation("Downloading {Tool} {Version}...", name, info.Version);
+
+            bool downloaded = false;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    using var client = _httpClientFactory();
+                    var response = await client.GetAsync(archive.Url,
+                        HttpCompletionOption.ResponseHeadersRead, ct);
+                    response.EnsureSuccessStatusCode();
+
+                    await using var src = await response.Content.ReadAsStreamAsync(ct);
+                    await using var dst = File.Create(partialPath);
+                    await src.CopyToAsync(dst, ct);
+                    downloaded = true;
+                    break;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    logger.LogWarning("Download attempt {A} timed out for {Tool}", attempt + 1, name);
+                    if (attempt == 0) continue;
+                }
+                catch (Exception ex) when (attempt == 0)
+                {
+                    logger.LogWarning(ex, "Download attempt 1 failed for {Tool}, retrying", name);
+                }
+            }
+
+            if (!downloaded)
+            {
+                logger.LogWarning("Failed to download {Tool} after retries", name);
+                return false;
+            }
+
+            // Verify SHA-256
+            var hash = await ComputeSha256Async(partialPath, ct);
+            if (!string.Equals(hash, archive.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning("SHA-256 mismatch for {Tool}: expected {Expected} got {Actual}",
+                    name, archive.Sha256, hash);
+                return false;
+            }
+
+            // Rename partial → archive
+            File.Move(partialPath, archivePath, overwrite: true);
+
+            // Extract to temp sibling dir outside versionDir
             Directory.CreateDirectory(tempDir);
             logger.LogInformation("Extracting {Tool}...", name);
 
@@ -234,6 +252,7 @@ public class ToolchainProvider : IToolchainProvider
             if (Directory.Exists(versionDir))
                 Directory.Delete(versionDir, recursive: true);
             Directory.Move(tempDir, versionDir);
+            moved = true;
 
             if (name == "pandoc")
             {
@@ -249,16 +268,17 @@ public class ToolchainProvider : IToolchainProvider
                 TectonicPath = Path.GetFullPath(Path.Combine(versionDir, archive.ExecutablePath));
             }
 
-            // Clean up archive
-            try { File.Delete(archivePath); } catch { }
-
             return true;
         }
-        catch
+        finally
         {
-            if (Directory.Exists(tempDir))
+            if (partialPath is not null)
+                try { if (File.Exists(partialPath)) File.Delete(partialPath); } catch { }
+            if (archivePath is not null)
+                try { if (File.Exists(archivePath)) File.Delete(archivePath); } catch { }
+            if (!moved && tempDir is not null && Directory.Exists(tempDir))
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
-            throw;
+            toolLock.Release();
         }
     }
 

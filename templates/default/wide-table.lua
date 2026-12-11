@@ -57,6 +57,10 @@ local function schedule_table(table_element, title)
     return render_blocks({table_element})
   end
 
+  if #table_element.head.rows == 0 then
+    return render_blocks({table_element})
+  end
+
   local specs = {}
   for index, width in ipairs(widths) do
     local alignment = (
@@ -192,17 +196,23 @@ end
 local transform_blocks
 
 local function landscape_region(blocks)
-  return {
+  local output = {
     pandoc.RawBlock(
       "latex",
       "\\SyllabusLandscapeBegin\n\\begingroup\n\\small"
     ),
-    pandoc.RawBlock("latex", render_blocks(transform_blocks(blocks))),
+  }
+  for _, block in ipairs(transform_blocks(blocks)) do
+    table.insert(output, block)
+  end
+  table.insert(
+    output,
     pandoc.RawBlock(
       "latex",
       "\\endgroup\n\\SyllabusLandscapeEnd"
-    ),
-  }
+    )
+  )
+  return output
 end
 
 transform_blocks = function(blocks)

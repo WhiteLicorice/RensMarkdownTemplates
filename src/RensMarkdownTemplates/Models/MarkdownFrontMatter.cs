@@ -7,7 +7,7 @@ public class MarkdownFrontMatter
 {
     public string Title { get; set; } = "Untitled";
     public string Lead { get; set; } = "";
-    public DateTime Published { get; set; } = DateTime.Now;
+    public DateTime Published { get; set; }
     public bool IsDraft { get; set; }
     public List<ArticleAuthor> Authors { get; set; } = new();
     public List<string> Tags { get; set; } = new();
