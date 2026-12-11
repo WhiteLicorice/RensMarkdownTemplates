@@ -148,6 +148,109 @@ public class Wave4AuditRegressionTests
         Assert.DoesNotContain(@"\section*{License}", tex);
     }
 
+    [Theory]
+    [InlineData("> ```{=latex}\n> \\write18{pwn}\n> ```")]
+    [InlineData("> > ```{=latex}\n> > \\write18{pwn}\n> > ```")]
+    [InlineData("- ```{=latex}\n  \\write18{pwn}\n  ```")]
+    [InlineData("+ ```{=latex}\n  \\write18{pwn}\n  ```")]
+    [InlineData("* ```{=latex}\n  \\write18{pwn}\n  ```")]
+    [InlineData("1. ```{=latex}\n   \\write18{pwn}\n   ```")]
+    [InlineData("- item\n\n    ```{=latex}\n    \\write18{pwn}\n    ```")]
+    [InlineData("> ~~~{=latex}\n> \\write18{pwn}\n> ~~~")]
+    [InlineData("- ~~~{=latex}\n  \\write18{pwn}\n  ~~~")]
+    [InlineData("> `foo\n>\n> \\write18{pwn}\n> bar`")]
+    public void EscapeLatexOutsideInlineCode_ContainerNestedFencesAndMultilineSpans_AreEscapedCompletely(string input)
+    {
+        Assert.Empty(PdfGeneratorService.GetInlineCodeRanges(input));
+
+        var escaped = PdfGeneratorService.EscapeLatexOutsideInlineCode(input);
+
+        Assert.DoesNotContain("{=latex}", escaped);
+        Assert.DoesNotContain(@"\write18{pwn}", escaped);
+        Assert.Contains(@"\textbackslash{}write18\{pwn\}", escaped);
+    }
+
+    [Fact]
+    public void EscapeLatexOutsideInlineCode_InlineRawAttributeAndLegitimateInlineCode_HandledSafely()
+    {
+        var rawAttr = @"`\write18{pwn}`{=latex}";
+        var escapedRawAttr = PdfGeneratorService.EscapeLatexOutsideInlineCode(rawAttr);
+        Assert.DoesNotContain("{=latex}", escapedRawAttr);
+        Assert.Contains(@"\{=latex\}", escapedRawAttr);
+
+        var legit = "See `foo_bar` for details & 100%";
+        var escapedLegit = PdfGeneratorService.EscapeLatexOutsideInlineCode(legit);
+        Assert.Equal(@"See `foo_bar` for details \& 100\%", escapedLegit);
+
+        var nestedTicks = "Use `` `a_b` `` & `c%d`";
+        var escapedNested = PdfGeneratorService.EscapeLatexOutsideInlineCode(nestedTicks);
+        Assert.Equal(@"Use `` `a_b` `` \& `c%d`", escapedNested);
+    }
+
+    [Fact]
+    public async Task Generator_ContainerNestedFencedRawLatexInPdfVariables_CannotInjectRawLatexIntoTex()
+    {
+        var pandoc = await ResolvePandocAsync();
+        using var tempDir = new TempDirectory();
+        await WriteRealTemplatePipelineAsync(tempDir.Path);
+
+        var materials = Path.Combine(tempDir.Path, "Content", "Materials");
+        await File.WriteAllTextAsync(Path.Combine(materials, "container-fence-var.md"), """
+            ---
+            title: Container Fence Guard
+            published: 2026-03-01
+            pdf:
+              variables:
+                courseCode: |
+                  > ```{=latex}
+                  > \write18{pwn_bq}
+                  > ```
+                documentType: |
+                  - ```{=latex}
+                    \write18{pwn_list}
+                    ```
+                venue: |
+                  > ~~~{=latex}
+                  > \write18{pwn_tilde}
+                  > ~~~
+
+                  - item
+
+                      ```{=latex}
+                      \write18{pwn_indent}
+                      ```
+
+                  > `foo
+                  >
+                  > \write18{pwn_bq_split}
+                  > bar`
+
+                  `\write18{pwn_inline}`{=latex}
+                meetingSchedule: "See `foo_bar` for details"
+            ---
+
+            Body paragraph.
+            """);
+
+        var toolchain = new RealPandocToolchainProvider(tempDir.Path, pandoc);
+        var runner = new RealPandocFakeTectonicRunner(pandoc);
+        var manifest = new PdfGenerationManifest();
+        var generator = new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
+            new PdfCacheService(toolchain), manifest, tempDir.Path);
+
+        await generator.RunAsync(NullLogger.Instance);
+
+        Assert.Equal(PdfGenerationStatus.Generated, manifest.GetResult("container-fence-var")?.Status);
+        var tex = Assert.Single(runner.GeneratedTexContents);
+        Assert.DoesNotContain(@"\write18{pwn_bq}", tex);
+        Assert.DoesNotContain(@"\write18{pwn_list}", tex);
+        Assert.DoesNotContain(@"\write18{pwn_tilde}", tex);
+        Assert.DoesNotContain(@"\write18{pwn_indent}", tex);
+        Assert.DoesNotContain(@"\write18{pwn_bq_split}", tex);
+        Assert.DoesNotContain(@"\write18{pwn_inline}", tex);
+        Assert.Contains(@"See \texttt{foo\_bar} for details", tex);
+    }
+
     // --- Finding 3: Dead $if(math)$ removed & yaml_metadata_block disabled ---
 
     [Fact]

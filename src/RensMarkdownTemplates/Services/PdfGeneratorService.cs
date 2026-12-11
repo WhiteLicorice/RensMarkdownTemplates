@@ -839,9 +839,11 @@ public class PdfGeneratorService
     /// <summary>
     /// CommonMark backtick-run-aware inline code span scanner. Handles multi-backtick
     /// delimiters (e.g. ``code`` or ```code```), ignores backslash-escaped opening
-    /// backticks, and never crosses blank lines (paragraph boundaries).
+    /// backticks, skips fenced backtick openers (including container-nested ones),
+    /// and never crosses blank lines (or any newline when multiline spans are disabled
+    /// or the delimiter run has three or more backticks).
     /// </summary>
-    internal static List<(int start, int end)> GetInlineCodeRanges(string text)
+    internal static List<(int start, int end)> GetInlineCodeRanges(string text, bool allowMultiline = true)
     {
         var ranges = new List<(int, int)>();
         var i = 0;
@@ -863,9 +865,9 @@ public class PdfGeneratorService
                     i++;
                 var tickLen = i - openStart;
 
-                // CommonMark fenced code block openers (3+ backticks at line start with
-                // <=3 leading spaces and no backticks on the rest of that line) are never
-                // inline code spans.
+                // Fenced code block openers (3+ backticks preceded only by whitespace
+                // or container prefixes, with no backticks on the rest of that line)
+                // are never inline code spans.
                 if (tickLen >= 3 && IsFencedBacktickOpener(text, openStart, i))
                     continue;
 
@@ -888,8 +890,14 @@ public class PdfGeneratorService
                     }
                     else if (text[search] == '\n')
                     {
+                        // Never allow 3+ backtick runs to match across newlines (prevents
+                        // container-nested fences from masquerading as inline code), and
+                        // disallow any newline crossing when multiline spans are disabled.
+                        if (!allowMultiline || tickLen >= 3)
+                            break;
+
                         var next = search + 1;
-                        while (next < text.Length && (text[next] == ' ' || text[next] == '\t'))
+                        while (next < text.Length && (text[next] == ' ' || text[next] == '\t' || text[next] == '>'))
                             next++;
                         if (next < text.Length && text[next] == '\r')
                             next++;
@@ -920,22 +928,69 @@ public class PdfGeneratorService
         while (lineStart > 0 && text[lineStart - 1] != '\n')
             lineStart--;
 
-        var indent = 0;
-        for (var k = lineStart; k < openStart; k++)
-        {
-            if (text[k] == ' ' || text[k] == '\t')
-                indent++;
-            else
-                return false;
-        }
-
-        if (indent > 3)
+        if (!IsContainerPrefixOnly(text, lineStart, openStart))
             return false;
 
         for (var k = afterTicks; k < text.Length && text[k] != '\n' && text[k] != '\r'; k++)
         {
             if (text[k] == '`')
                 return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsContainerPrefixOnly(string text, int start, int end)
+    {
+        var k = start;
+        while (k < end)
+        {
+            while (k < end && (text[k] == ' ' || text[k] == '\t'))
+                k++;
+            if (k >= end)
+                return true;
+
+            // Blockquote marker: '>' (optional trailing whitespace)
+            if (text[k] == '>')
+            {
+                k++;
+                continue;
+            }
+
+            // Unordered list marker ('-', '+', '*') or Pandoc definition list marker (':')
+            // followed by horizontal whitespace.
+            if ((text[k] == '-' || text[k] == '+' || text[k] == '*' || text[k] == ':') &&
+                k + 1 < end && (text[k + 1] == ' ' || text[k + 1] == '\t'))
+            {
+                k += 2;
+                continue;
+            }
+
+            // Ordered list marker: 1-9 ASCII digits (or Pandoc '#' auto-number)
+            // followed by '.' or ')' and horizontal whitespace.
+            if (text[k] == '#' &&
+                k + 2 < end && (text[k + 1] == '.' || text[k + 1] == ')') &&
+                (text[k + 2] == ' ' || text[k + 2] == '\t'))
+            {
+                k += 3;
+                continue;
+            }
+
+            if (char.IsAsciiDigit(text[k]))
+            {
+                var digitsStart = k;
+                while (k < end && char.IsAsciiDigit(text[k]) && k - digitsStart < 9)
+                    k++;
+                if (k + 1 < end && (text[k] == '.' || text[k] == ')') &&
+                    (text[k + 1] == ' ' || text[k + 1] == '\t'))
+                {
+                    k += 2;
+                    continue;
+                }
+                return false;
+            }
+
+            return false;
         }
 
         return true;
@@ -1091,10 +1146,12 @@ public class PdfGeneratorService
     {
         var fenced = DiagramMarkers.GetFencedRanges(value, includeDelimiters: true);
         if (fenced.Count == 0)
-            return ReplaceOutsideRanges(value, GetInlineCodeRanges(value), EscapeLatex);
+            return ReplaceOutsideRanges(value, GetInlineCodeRanges(value, allowMultiline: false), EscapeLatex);
 
         // Escape fenced code blocks completely so raw LaTeX fences (such as
         // ```{=latex} ... ```) inside YAML literal scalars cannot bypass escaping.
+        // Only single-line inline code spans are exempted from LaTeX escaping so
+        // container-nested fences and multi-line block breaks can never slip through.
         var sb = new StringBuilder(value.Length);
         var last = 0;
         foreach (var (start, end) in fenced)
@@ -1102,7 +1159,7 @@ public class PdfGeneratorService
             if (start > last)
             {
                 var segment = value[last..start];
-                sb.Append(ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment), EscapeLatex));
+                sb.Append(ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment, allowMultiline: false), EscapeLatex));
             }
             sb.Append(EscapeLatex(value[start..end]));
             last = end;
@@ -1110,7 +1167,7 @@ public class PdfGeneratorService
         if (last < value.Length)
         {
             var segment = value[last..];
-            sb.Append(ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment), EscapeLatex));
+            sb.Append(ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment, allowMultiline: false), EscapeLatex));
         }
         return sb.ToString();
     }
