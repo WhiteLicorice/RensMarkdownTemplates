@@ -1043,6 +1043,170 @@ public class PdfGenerationTests
         Assert.False(File.Exists(orphan));
     }
 
+    [Fact]
+    public async Task Generator_SubsetMaterialFilesRun_PreservesUnrelatedCachedPdfsAndState()
+    {
+        using var tempDir = new TempDirectory();
+        await WriteMinimalPipelineAsync(tempDir.Path);
+        var materials = Path.Combine(tempDir.Path, "Content", "Materials");
+        var alpha = Path.Combine(materials, "alpha.md");
+        var beta = Path.Combine(materials, "beta.md");
+        await File.WriteAllTextAsync(alpha,
+            "---\ntitle: Alpha\npublished: 2026-03-01\n---\n\nAlpha body\n");
+        await File.WriteAllTextAsync(beta,
+            "---\ntitle: Beta\npublished: 2026-03-01\n---\n\nBeta body\n");
+
+        var toolchain = new RecordingToolchainProvider(tempDir.Path);
+        var runner = new RecordingPdfProcessRunner();
+        var cache = new PdfCacheService(toolchain);
+        var fullManifest = new PdfGenerationManifest();
+
+        await new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
+            cache, fullManifest, tempDir.Path).RunAsync(NullLogger.Instance);
+
+        var alphaResult = fullManifest.GetResult("alpha");
+        Assert.Equal(PdfGenerationStatus.Generated, alphaResult?.Status);
+        var alphaPdf = Path.Combine(toolchain.OutputDirectory,
+            Path.GetFileName(alphaResult!.RelativeUrl!));
+        var alphaState = Path.Combine(toolchain.CacheStateDirectory, "alpha.json");
+        Assert.True(File.Exists(alphaPdf));
+        Assert.True(File.Exists(alphaState));
+
+        // Update beta and run a subset single-file MaterialFiles invocation.
+        await File.WriteAllTextAsync(beta,
+            "---\ntitle: Beta Updated\npublished: 2026-03-01\n---\n\nBeta updated body\n");
+
+        var subsetManifest = new PdfGenerationManifest();
+        var subsetOptions = new PdfGeneratorOptions
+        {
+            ContentRoot = tempDir.Path,
+            PipelineRoot = tempDir.Path,
+            MaterialsDirectory = materials,
+            MaterialFiles = [beta]
+        };
+
+        await new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
+            cache, subsetManifest, subsetOptions).RunAsync(NullLogger.Instance);
+
+        Assert.Equal(PdfGenerationStatus.Generated, subsetManifest.GetResult("beta")?.Status);
+        Assert.True(File.Exists(alphaPdf));
+        Assert.True(File.Exists(alphaState));
+    }
+
+    [Fact]
+    public async Task Generator_SubsetMaterialFilesRun_WhenSingleFileExempt_PreservesUnrelatedCachedPdfs()
+    {
+        using var tempDir = new TempDirectory();
+        await WriteMinimalPipelineAsync(tempDir.Path);
+        var materials = Path.Combine(tempDir.Path, "Content", "Materials");
+        var alpha = Path.Combine(materials, "alpha.md");
+        var bundled = Path.Combine(materials, "bundled.md");
+        await File.WriteAllTextAsync(alpha,
+            "---\ntitle: Alpha\npublished: 2026-03-01\n---\n\nAlpha body\n");
+        await File.WriteAllTextAsync(bundled,
+            "---\ntitle: Bundled\npublished: 2026-03-01\ndownloadLink: https://drive.example/folder\n---\n\nBody\n");
+
+        var toolchain = new RecordingToolchainProvider(tempDir.Path);
+        var runner = new RecordingPdfProcessRunner();
+        var cache = new PdfCacheService(toolchain);
+        var fullManifest = new PdfGenerationManifest();
+
+        await new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
+            cache, fullManifest, tempDir.Path).RunAsync(NullLogger.Instance);
+
+        var alphaResult = fullManifest.GetResult("alpha");
+        Assert.Equal(PdfGenerationStatus.Generated, alphaResult?.Status);
+        var alphaPdf = Path.Combine(toolchain.OutputDirectory,
+            Path.GetFileName(alphaResult!.RelativeUrl!));
+        var alphaState = Path.Combine(toolchain.CacheStateDirectory, "alpha.json");
+        Assert.True(File.Exists(alphaPdf));
+        Assert.True(File.Exists(alphaState));
+
+        var subsetManifest = new PdfGenerationManifest();
+        var subsetOptions = new PdfGeneratorOptions
+        {
+            ContentRoot = tempDir.Path,
+            PipelineRoot = tempDir.Path,
+            MaterialsDirectory = materials,
+            MaterialFiles = [bundled]
+        };
+
+        await new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
+            cache, subsetManifest, subsetOptions).RunAsync(NullLogger.Instance);
+
+        Assert.Equal(PdfGenerationStatus.External, subsetManifest.GetResult("bundled")?.Status);
+        Assert.True(File.Exists(alphaPdf));
+        Assert.True(File.Exists(alphaState));
+    }
+
+    [Theory]
+    [InlineData(@"cmsc-125\lab-1", "lab-1")]
+    [InlineData(@"cmsc-125\lab-1\index", "lab-1")]
+    [InlineData(@"cmsc-125\week-1\lab-1\index", "lab-1")]
+    [InlineData(@"cmsc-125/week-1\lab-1\index", "lab-1")]
+    [InlineData(@"cmsc-125\-lab-1-\index", "-lab-1-")]
+    public void MaterialRouteUrlFor_NormalizesBackslashes(string rawPath, string expected)
+    {
+        Assert.Equal(expected, PdfGeneratorService.MaterialRouteUrlFor(rawPath));
+    }
+
+    [Theory]
+    [InlineData(@"cmsc-125\lab-1", "lab-1")]
+    [InlineData(@"cmsc-125\lab-1\index", "lab-1")]
+    [InlineData(@"cmsc-125\-lab-1-", "lab-1")]
+    [InlineData(@"cmsc-125\-lab-1-\index", "lab-1")]
+    [InlineData(@"cmsc-125/week-1\-lab-1-\index", "lab-1")]
+    public void MaterialSlugFor_NormalizesBackslashes(string rawPath, string expected)
+    {
+        Assert.Equal(expected, PdfGeneratorService.MaterialSlugFor(rawPath));
+    }
+
+    [Fact]
+    public async Task ForceInvalidation_UsesMaterialSlugFor_ForEdgeHyphenatedStem()
+    {
+        using var tempDir = new TempDirectory();
+        await WriteMinimalPipelineAsync(tempDir.Path);
+        var materials = Path.Combine(tempDir.Path, "Content", "Materials");
+        var input = Path.Combine(materials, "-intro-.md");
+        await File.WriteAllTextAsync(input,
+            "---\ntitle: Intro\npublished: 2026-03-01\n---\n\nBody\n");
+
+        var toolchain = new RecordingToolchainProvider(tempDir.Path);
+        var runner = new RecordingPdfProcessRunner();
+        var cache = new PdfCacheService(toolchain);
+        var options = new PdfGeneratorOptions
+        {
+            ContentRoot = tempDir.Path,
+            PipelineRoot = tempDir.Path,
+            MaterialsDirectory = materials,
+            MaterialFiles = [input]
+        };
+
+        var route = Path.GetFileNameWithoutExtension(input);
+        var firstManifest = new PdfGenerationManifest();
+        await new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
+            cache, firstManifest, options).RunAsync(NullLogger.Instance);
+
+        var firstResult = firstManifest.GetResult(route);
+        Assert.Equal(PdfGenerationStatus.Generated, firstResult?.Status);
+        var cachedPdf = Path.Combine(toolchain.OutputDirectory,
+            Path.GetFileName(firstResult!.RelativeUrl!));
+        var stateFile = Path.Combine(toolchain.CacheStateDirectory, "intro.json");
+        Assert.True(File.Exists(cachedPdf));
+        Assert.True(File.Exists(stateFile));
+
+        // Mirrors CLI --force invalidation using MaterialSlugFor(route).
+        await cache.InvalidateAsync(PdfGeneratorService.MaterialSlugFor(route), NullLogger.Instance);
+        Assert.False(File.Exists(cachedPdf));
+        Assert.False(File.Exists(stateFile));
+
+        var secondManifest = new PdfGenerationManifest();
+        await new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
+            cache, secondManifest, options).RunAsync(NullLogger.Instance);
+
+        Assert.Equal(PdfGenerationStatus.Generated, secondManifest.GetResult(route)?.Status);
+    }
+
     // --- Helper: compute a deterministic test fingerprint ---
 
     private static string ComputeTestFingerprint(string slug, string markdown)

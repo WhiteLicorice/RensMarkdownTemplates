@@ -133,7 +133,8 @@ public class PdfGeneratorService
         if (sources.Count == 0)
         {
             logger.LogInformation("No material files need generation. Skipping PDF generation.");
-            await _cache.PruneAsync(activeSlugs, logger, ct);
+            if (_materialFiles is null)
+                await _cache.PruneAsync(activeSlugs, logger, ct);
             sw.Stop();
             LogSummary(logger, external.Count, sw.Elapsed);
             return;
@@ -237,7 +238,8 @@ public class PdfGeneratorService
                     UpdateFallbackResult(src);
             }
 
-            await _cache.PruneAsync(activeSlugs, logger, ct);
+            if (_materialFiles is null)
+                await _cache.PruneAsync(activeSlugs, logger, ct);
             sw.Stop();
             LogSummary(logger, sources.Count + external.Count, sw.Elapsed);
         }
@@ -1001,7 +1003,7 @@ public class PdfGeneratorService
     /// </summary>
     private static string RouteName(string relativePathWithoutExtension)
     {
-        var route = relativePathWithoutExtension;
+        var route = relativePathWithoutExtension.Replace('\\', '/');
         if (route.EndsWith("/index", StringComparison.Ordinal))
             route = route[..^"/index".Length];
         var slash = route.LastIndexOf('/');

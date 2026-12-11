@@ -114,12 +114,6 @@ The `pdf` block is optional. `pdf.template` selects a directory under `templates
 defaults to `default`. Entries in `pdf.variables` become
 `$pdf.variables.<name>$` values in the Pandoc template.
 
-## License page
-
-Every PDF rendered from `templates/default/template.latex` ends with a standalone `License` page starting on a new page (`\clearpage`). It mirrors the course-material sections of `Ren-s-Courses/LICENSE.md` (Proprietary Nature, Course Materials, Disclaimer, and Limitation of Liability) and omits website source-code sections.
-
-The page is enabled by default. To omit it on a specific document, set `pdf.variables.omitLicense: true` in YAML frontmatter. When `Ren-s-Courses/LICENSE.md` changes, update the matching text in `templates/default/template.latex` manually and re-run the test suite.
-
 `downloadLink` is optional and exempts one document from generation. A document without
 it takes the default path, and the pipeline generates a native PDF. A document with it
 owns its own download. The pipeline skips that document, reports it as
@@ -131,6 +125,12 @@ Batch discovery applies the exemption. An explicit single-document render does n
 because `render --input` names the document itself. Set
 `PdfGeneratorOptions.IncludeExternalDownloads` to `true` for the same override in a
 library call.
+
+## License page
+
+Every PDF rendered from `templates/default/template.latex` ends with a standalone `License` page starting on a new page (`\clearpage`). It mirrors the course-material sections of `Ren-s-Courses/LICENSE.md` (Proprietary Nature, Course Materials, Disclaimer, and Limitation of Liability) and omits website source-code sections.
+
+The page is enabled by default. To omit it on a specific document, set `pdf.variables.omitLicense: true` in YAML frontmatter. When `Ren-s-Courses/LICENSE.md` changes, update the matching text in `templates/default/template.latex` manually and re-run the test suite.
 
 ## Mermaid diagrams
 
@@ -199,7 +199,7 @@ rather than quietly rotating everything after it.
 
 A `::: {.study-schedule}` wrapper draws the tables inside it in the OBE form's ruled,
 shaded style with a repeating header, and a heading inside the wrapper titles the table.
-That is a drawing choice on its own; nest it inside the markers when the page also needs
+That is a drawing choice on its own. Nest it inside the markers when the page also needs
 turning.
 
 Run the maintained unit gate with:

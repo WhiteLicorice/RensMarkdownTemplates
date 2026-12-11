@@ -69,7 +69,7 @@ var generator = new PdfGeneratorService(
 
 var route = Path.GetFileNameWithoutExtension(input);
 if (values.ContainsKey("force"))
-    await cache.InvalidateAsync(route, logger);
+    await cache.InvalidateAsync(PdfGeneratorService.MaterialSlugFor(route), logger);
 
 await generator.RunAsync(logger);
 var result = manifest.GetResult(route);
