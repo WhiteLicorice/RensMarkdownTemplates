@@ -513,10 +513,12 @@ public class Wave4AuditRegressionTests
     private static async Task<string> ResolvePandocAsync()
     {
         var root = RepositoryRoot();
+        using var outputTemp = new TempDirectory();
         var toolchain = new ToolchainProvider(new PdfGeneratorOptions
         {
             ContentRoot = root,
-            PipelineRoot = root
+            PipelineRoot = root,
+            OutputDirectory = outputTemp.Path
         });
         if (await toolchain.BootstrapAsync(NullLogger.Instance) && toolchain.PandocPath is not null)
             return toolchain.PandocPath;

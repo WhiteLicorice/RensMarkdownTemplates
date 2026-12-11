@@ -37,6 +37,64 @@ function Remove-ConversionState {
     }
 }
 
+function Get-ReferencedMediaHash {
+    param(
+        [Parameter(Mandatory)][string] $SourcePath,
+        [Parameter(Mandatory)][string] $RepositoryRoot
+    )
+    $content = [IO.File]::ReadAllText($SourcePath)
+    $sourceDir = Split-Path -Parent $SourcePath
+    $pattern = '!\[[^\]]*\]\((?:<([^>\r\n]+)>|([^\s)]+))|<img[^>]+src="([^"]+)"'
+    $matches = [Text.RegularExpressions.Regex]::Matches(
+        $content,
+        $pattern,
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase
+    )
+
+    $resolvedFiles = [Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::OrdinalIgnoreCase
+    )
+    foreach ($match in $matches) {
+        $rawRef = if ($match.Groups[1].Success) {
+            $match.Groups[1].Value
+        } elseif ($match.Groups[2].Success) {
+            $match.Groups[2].Value
+        } else {
+            $match.Groups[3].Value
+        }
+
+        if ([string]::IsNullOrWhiteSpace($rawRef)) { continue }
+        if ($rawRef -match '^(?:https?://|data:|//)') { continue }
+
+        $cleanRef = ($rawRef -split '[?#]', 2)[0]
+        if ([string]::IsNullOrWhiteSpace($cleanRef)) { continue }
+
+        $candidate = if ($cleanRef.StartsWith('/')) {
+            Join-Path $RepositoryRoot $cleanRef.TrimStart('/')
+        } else {
+            Join-Path $sourceDir $cleanRef
+        }
+
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            [void] $resolvedFiles.Add((Resolve-Path -LiteralPath $candidate).Path)
+        }
+    }
+
+    if ($resolvedFiles.Count -eq 0) {
+        return ''
+    }
+
+    $signature = ($resolvedFiles | Sort-Object | ForEach-Object {
+        $rel = $_.Replace('\', '/')
+        $hash = Get-Sha256 -Path $_
+        "$rel=$hash"
+    }) -join "`n"
+    $bytes = [Text.Encoding]::UTF8.GetBytes($signature)
+    return ([BitConverter]::ToString(
+        [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+    )).Replace('-', '').ToLowerInvariant()
+}
+
 $repositoryRootPath = (Resolve-Path -LiteralPath $RepositoryRoot).Path
 $pipelineRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $cliProject = Join-Path $pipelineRoot 'src\RensMarkdownTemplates.Cli\RensMarkdownTemplates.Cli.csproj'
@@ -134,6 +192,7 @@ foreach ($relativePath in $relativeMarkdownPaths) {
     }
 
     $sourceHash = Get-Sha256 -Path $sourcePath
+    $mediaHash = Get-ReferencedMediaHash -SourcePath $sourcePath -RepositoryRoot $repositoryRootPath
     $outputPath = [IO.Path]::ChangeExtension($sourcePath, '.pdf')
     $isFresh = $false
     if (-not $Force -and
@@ -142,6 +201,7 @@ foreach ($relativePath in $relativeMarkdownPaths) {
         try {
             $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
             $isFresh = $state.sourceHash -eq $sourceHash -and
+                $state.mediaHash -eq $mediaHash -and
                 $state.pipelineHash -eq $pipelineHash -and
                 $state.output -eq $normalizedRelativePath.Substring(0, $normalizedRelativePath.Length - 3) + '.pdf'
         } catch {
@@ -185,6 +245,7 @@ foreach ($relativePath in $relativeMarkdownPaths) {
         $state = [ordered]@{
             source = $normalizedRelativePath
             sourceHash = $sourceHash
+            mediaHash = $mediaHash
             pipelineHash = $pipelineHash
             output = $outputRelative
             generatedAtUtc = [DateTime]::UtcNow.ToString('o')

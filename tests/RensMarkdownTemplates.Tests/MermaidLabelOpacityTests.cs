@@ -83,16 +83,37 @@ public class MermaidLabelOpacityTests
 
     // --- Rendering and PDF inspection ---
 
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("0", "false", false)]
+    [InlineData("1", null, true)]
+    [InlineData("true", null, true)]
+    [InlineData(null, "true", true)]
+    [InlineData(null, "1", true)]
+    public void ShouldDisableSandbox_OnlyOptsInWhenRequested(
+        string? noSandbox, string? ci, bool expected)
+    {
+        string? Lookup(string name) => name switch
+        {
+            MermaidRenderer.NoSandboxEnvironmentVariable => noSandbox,
+            MermaidRenderer.CiEnvironmentVariable => ci,
+            _ => null
+        };
+
+        Assert.Equal(expected, MermaidRenderer.ShouldDisableSandbox(Lookup));
+    }
+
     private static byte[] Render(string definition)
     {
         var root = RepositoryRoot();
-        var workDir = Path.Combine(root, "artifacts", "mermaid-label-opacity", Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(workDir);
+        using var tempDir = new TempDirectory();
+        var workDir = tempDir.Path;
 
         var toolchain = new ToolchainProvider(new PdfGeneratorOptions
         {
             ContentRoot = root,
-            PipelineRoot = root
+            PipelineRoot = root,
+            OutputDirectory = Path.Combine(workDir, "pdfs")
         });
         var renderer = new MermaidRenderer(toolchain, new SystemProcessRunner());
         Assert.True(renderer.IsAvailable,

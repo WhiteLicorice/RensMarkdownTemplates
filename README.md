@@ -188,6 +188,11 @@ in that case. It cannot share a page with a step that fits on one page.
 A step that fits stays on its page when the page overflows later. A step taller than one
 page still renders, and breaks inside itself. The figure keeps its own scale.
 
+Mermaid rendering keeps Chromium sandboxing enabled by default through an empty
+`puppeteer-config.json`. Restricted container or CI environments that cannot launch the
+Chromium sandbox can opt into `--no-sandbox` and `--disable-setuid-sandbox` by setting
+`MERMAID_NO_SANDBOX=1` (or `CI=true`).
+
 ## Templates and tests
 
 The default template supports ordinary course materials and the formal syllabus

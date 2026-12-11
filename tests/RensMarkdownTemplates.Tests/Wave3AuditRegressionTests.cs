@@ -103,7 +103,7 @@ public class Wave3AuditRegressionTests
     // --- Finding 2: Inline code spans in pdf.variables.* are not double-escaped ---
 
     [Fact]
-    public async Task BuildAugmentedMarkdown_PdfVariablesInlineCodeSpans_NotDoubleEscapedInPandoc()
+    public async Task BuildSanitizedPdfVariablesMetadataYaml_InlineCodeSpans_NotDoubleEscapedInPandoc()
     {
         var raw = """
             ---
@@ -127,20 +127,24 @@ public class Wave3AuditRegressionTests
             new PdfGenerationManifest(),
             ".");
 
-        var augmented = generator.BuildAugmentedMarkdown(src, new Dictionary<string, string>(), new CollectingLogger());
+        var metadataYaml = PdfGeneratorService.BuildSanitizedPdfVariablesMetadataYaml(src.RawMarkdown[..src.BodyStart]);
+        Assert.NotNull(metadataYaml);
+        Assert.Contains(@"Use `foo_bar` \& `baz%`", metadataYaml);
+        Assert.Contains(@"Lab \& Quiz \#1 (100\%)", metadataYaml);
+        Assert.Contains("omitLicense: true", metadataYaml);
 
-        Assert.Contains(@"Use `foo_bar` \& `baz%`", augmented);
-        Assert.Contains(@"Lab \& Quiz \#1 (100\%)", augmented);
-        Assert.Contains("omitLicense: true", augmented);
+        var body = generator.BuildAugmentedBody(src, new Dictionary<string, string>(), new CollectingLogger());
 
         var pandoc = await ResolvePandocAsync();
         using var tempDir = new TempDirectory();
         var mdPath = Path.Combine(tempDir.Path, "doc.md");
+        var metadataPath = Path.Combine(tempDir.Path, "metadata.yaml");
         var texPath = Path.Combine(tempDir.Path, "doc.tex");
-        await File.WriteAllTextAsync(mdPath, augmented);
+        await File.WriteAllTextAsync(mdPath, body);
+        await File.WriteAllTextAsync(metadataPath, metadataYaml);
 
         var tmplDir = Path.Combine(RepositoryRoot(), "templates", "default");
-        var (exitCode, stderr) = await RunPandocTemplateAsync(pandoc, mdPath, texPath, tmplDir);
+        var (exitCode, stderr) = await RunPandocTemplateAsync(pandoc, mdPath, texPath, tmplDir, metadataPath);
 
         Assert.True(exitCode == 0, stderr);
         Assert.True(File.Exists(texPath), stderr);
@@ -267,11 +271,6 @@ public class Wave3AuditRegressionTests
         var texPath = Path.Combine(tempDir.Path, "headless-heading.tex");
 
         await File.WriteAllTextAsync(mdPath, """
-            ---
-            title: Headless With Heading
-            published: 2026-03-01
-            ---
-
             ::: {.study-schedule}
             ## Headless Schedule
 
@@ -302,11 +301,6 @@ public class Wave3AuditRegressionTests
         var texPath = Path.Combine(tempDir.Path, "four-col-heading.tex");
 
         await File.WriteAllTextAsync(mdPath, """
-            ---
-            title: Four Col With Heading
-            published: 2026-03-01
-            ---
-
             ::: {.study-schedule}
             ## Compact Grading Breakdown
 
@@ -335,11 +329,6 @@ public class Wave3AuditRegressionTests
         var texPath = Path.Combine(tempDir.Path, "tableless-heading.tex");
 
         await File.WriteAllTextAsync(mdPath, """
-            ---
-            title: Tableless Div
-            published: 2026-03-01
-            ---
-
             ::: {.study-schedule}
             ## Heading Without Table
 
@@ -596,10 +585,12 @@ public class Wave3AuditRegressionTests
     private static async Task<string> ResolvePandocAsync()
     {
         var root = RepositoryRoot();
+        using var outputTemp = new TempDirectory();
         var toolchain = new ToolchainProvider(new PdfGeneratorOptions
         {
             ContentRoot = root,
-            PipelineRoot = root
+            PipelineRoot = root,
+            OutputDirectory = outputTemp.Path
         });
         if (await toolchain.BootstrapAsync(NullLogger.Instance) && toolchain.PandocPath is not null)
             return toolchain.PandocPath;
@@ -607,11 +598,11 @@ public class Wave3AuditRegressionTests
     }
 
     private static async Task<(int ExitCode, string StdErr)> RunPandocTemplateAsync(
-        string pandocPath, string mdPath, string texPath, string tmplDir)
+        string pandocPath, string mdPath, string texPath, string tmplDir, string? metadataPath = null)
     {
         var args = new List<string>
         {
-            "--from", "markdown+lists_without_preceding_blankline",
+            "--from", "markdown-yaml_metadata_block+lists_without_preceding_blankline",
             "--to", "latex",
             "--template", Path.Combine(tmplDir, "template.latex"),
             "--output", texPath,
@@ -619,9 +610,14 @@ public class Wave3AuditRegressionTests
             "--lua-filter", Path.Combine(tmplDir, "code-block.lua"),
             "--lua-filter", Path.Combine(tmplDir, "page-break.lua"),
             "--lua-filter", Path.Combine(tmplDir, "wide-table.lua"),
-            "-MtemplateAssets=template-assets",
-            mdPath
+            "-MtemplateAssets=template-assets"
         };
+        if (metadataPath is not null)
+        {
+            args.Add("--metadata-file");
+            args.Add(metadataPath);
+        }
+        args.Add(mdPath);
 
         var start = new ProcessStartInfo(pandocPath)
         {

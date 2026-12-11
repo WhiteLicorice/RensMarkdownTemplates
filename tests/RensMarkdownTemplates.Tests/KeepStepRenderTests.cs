@@ -108,8 +108,8 @@ public class KeepStepRenderTests
     private static RenderResult Render(string name, double stepPt, int fillerPt = 0)
     {
         var root = RepositoryRoot();
-        var workDir = Path.Combine(root, "artifacts", "keepstep-render", name);
-        Directory.CreateDirectory(workDir);
+        using var tempDir = new TempDirectory();
+        var workDir = tempDir.Path;
 
         var texPath = Path.Combine(workDir, "document.tex");
         File.WriteAllText(texPath, Document(stepPt, fillerPt), new UTF8Encoding(false));
@@ -263,10 +263,12 @@ public class KeepStepRenderTests
 
         // A fresh clone has no toolchain yet. The pipeline bootstraps the same
         // pinned binaries, so the test asks for the same bootstrap.
+        using var outputTemp = new TempDirectory();
         var provider = new ToolchainProvider(new PdfGeneratorOptions
         {
             ContentRoot = root,
-            PipelineRoot = root
+            PipelineRoot = root,
+            OutputDirectory = outputTemp.Path
         });
         if (provider.BootstrapAsync(NullLogger.Instance).GetAwaiter().GetResult() &&
             provider.TectonicPath is { } bootstrapped)

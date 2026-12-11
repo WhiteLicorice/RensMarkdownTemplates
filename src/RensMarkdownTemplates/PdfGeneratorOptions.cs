@@ -12,6 +12,7 @@ public sealed class PdfGeneratorOptions
     public string ArtifactsDirectory { get; init; } = "artifacts";
     public bool OnlyCachedTectonic { get; init; }
     public string? TectonicCacheDirectory { get; init; }
+    public bool WriteGitHubStepSummary { get; init; }
 
     public string ResolveMaterialsDirectory() => ResolveFromContentRoot(MaterialsDirectory);
     public string ResolveOutputDirectory() => ResolveFromContentRoot(OutputDirectory);

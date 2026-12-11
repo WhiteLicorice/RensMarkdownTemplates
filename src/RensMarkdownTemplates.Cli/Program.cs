@@ -53,7 +53,8 @@ var options = new PdfGeneratorOptions
     IncludeDrafts = true,
     IncludeExternalDownloads = true,
     OutputDirectory = generatedRoot,
-    ArtifactsDirectory = cacheRoot
+    ArtifactsDirectory = cacheRoot,
+    WriteGitHubStepSummary = true
 };
 
 using var loggerFactory = LoggerFactory.Create(builder =>

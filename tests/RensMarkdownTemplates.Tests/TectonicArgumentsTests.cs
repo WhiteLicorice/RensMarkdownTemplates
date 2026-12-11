@@ -170,6 +170,29 @@ public class TectonicArgumentsTests
         Assert.Contains("cmmi6.pfb", manifest?.Diagnostic);
     }
 
+    [Fact]
+    public async Task GitHubStepSummary_IsSkippedByDefault_AndWrittenWhenOptedIn()
+    {
+        using var summaryDir = new TempDirectory();
+        var summaryPath = Path.Combine(summaryDir.Path, "step-summary.md");
+
+        await RenderAsync(
+            root => Options(root),
+            _ => new() { ["GITHUB_STEP_SUMMARY"] = summaryPath });
+        Assert.False(File.Exists(summaryPath));
+
+        await RenderAsync(
+            root => new PdfGeneratorOptions
+            {
+                ContentRoot = root,
+                PipelineRoot = root,
+                WriteGitHubStepSummary = true
+            },
+            _ => new() { ["GITHUB_STEP_SUMMARY"] = summaryPath });
+        Assert.True(File.Exists(summaryPath));
+        Assert.Contains("## PDF Generation Results", await File.ReadAllTextAsync(summaryPath));
+    }
+
     private static PdfGeneratorOptions Options(string root) => new()
     {
         ContentRoot = root,
@@ -192,24 +215,19 @@ public class TectonicArgumentsTests
         var manifest = new PdfGenerationManifest();
         var logger = new CollectingLogger();
 
-        var names = new[] { OnlyCachedVariable, CacheDirectoryVariable };
-        var saved = names.ToDictionary(name => name, Environment.GetEnvironmentVariable);
-        try
-        {
-            foreach (var name in names)
-                Environment.SetEnvironmentVariable(name, null);
-            foreach (var (name, value) in environmentFor?.Invoke(tempDir.Path) ?? new())
-                Environment.SetEnvironmentVariable(name, value);
+        var envMap = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (name, value) in environmentFor?.Invoke(tempDir.Path) ?? new())
+            envMap[name] = value;
 
-            var generator = new PdfGeneratorService(toolchain, runner, new NoOpMermaidRenderer(),
-                new PdfCacheService(toolchain), manifest, optionsFor(tempDir.Path));
-            await generator.RunAsync(logger);
-        }
-        finally
-        {
-            foreach (var (name, value) in saved)
-                Environment.SetEnvironmentVariable(name, value);
-        }
+        var generator = new PdfGeneratorService(
+            toolchain,
+            runner,
+            new NoOpMermaidRenderer(),
+            new PdfCacheService(toolchain),
+            manifest,
+            optionsFor(tempDir.Path),
+            name => envMap.TryGetValue(name, out var value) ? value : null);
+        await generator.RunAsync(logger);
 
         var call = Assert.Single(runner.Calls, entry => entry.Executable == "fake-tectonic");
         return new RenderResult(tempDir.Path, call.Args,

@@ -8,7 +8,7 @@ namespace RensMarkdownTemplates.Models;
 /// </summary>
 public class ToolchainManifest
 {
-    /// <summary>Generator schema version — bump when generation behavior changes.</summary>
+    /// <summary>Generator schema version. Bump when generation behavior changes.</summary>
     public const int GeneratorSchemaVersion = 9;
 
     /// <summary>Current manifest instance with pinned values.</summary>

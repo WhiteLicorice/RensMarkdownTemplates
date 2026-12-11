@@ -71,9 +71,7 @@ public class PdfGenerationTests
     [InlineData("template123")]
     public void ValidTemplateNames_Accepted(string templateName)
     {
-        // Simulate validation logic from PdfGeneratorService
-        var regex = new System.Text.RegularExpressions.Regex(@"^[a-z0-9][a-z0-9_-]*$");
-        Assert.Matches(regex, templateName);
+        Assert.True(PdfGeneratorService.IsValidTemplateName(templateName));
     }
 
     [Theory]
@@ -87,8 +85,7 @@ public class PdfGenerationTests
     [InlineData("_starts-with-underscore")]
     public void InvalidTemplateNames_Rejected(string templateName)
     {
-        var regex = new System.Text.RegularExpressions.Regex(@"^[a-z0-9][a-z0-9_-]*$");
-        Assert.DoesNotMatch(regex, templateName);
+        Assert.False(PdfGeneratorService.IsValidTemplateName(templateName));
     }
 
     // --- PdfGenerationManifest ---
@@ -266,61 +263,58 @@ public class PdfGenerationTests
     // --- Cache fingerprinting ---
 
     [Fact]
-    public void Fingerprint_ChangesWithMarkdown()
+    public async Task Fingerprint_ChangesWithMarkdown()
     {
-        // Verify that different markdown produces different fingerprints
-        // This is a unit test that the cache service computes fingerprints correctly
         var slug = "test-doc";
         var md1 = "---\ntitle: A\n---\nBody A";
         var md2 = "---\ntitle: B\n---\nBody B";
 
-        var fp1 = ComputeTestFingerprint(slug, md1);
-        var fp2 = ComputeTestFingerprint(slug, md2);
+        var fp1 = await ComputeProductionFingerprintAsync(slug, md1);
+        var fp2 = await ComputeProductionFingerprintAsync(slug, md2);
 
         Assert.NotEqual(fp1, fp2);
     }
 
     [Fact]
-    public void Fingerprint_UnchangedInput_Stable()
+    public async Task Fingerprint_UnchangedInput_Stable()
     {
         var slug = "stable-doc";
         var md = "---\ntitle: Stable\n---\nSame body";
 
-        var fp1 = ComputeTestFingerprint(slug, md);
-        var fp2 = ComputeTestFingerprint(slug, md);
+        var fp1 = await ComputeProductionFingerprintAsync(slug, md);
+        var fp2 = await ComputeProductionFingerprintAsync(slug, md);
 
         Assert.Equal(fp1, fp2);
     }
 
     [Fact]
-    public void Fingerprint_ChangesWithFrontmatter()
+    public async Task Fingerprint_ChangesWithFrontmatter()
     {
-        // Full markdown includes frontmatter, so changing frontmatter changes the fingerprint
         var slug = "fm-test";
         var md1 = "---\ntitle: Original\npublished: 2026-01-01\n---\nBody";
         var md2 = "---\ntitle: Modified\npublished: 2026-01-02\n---\nBody";
 
-        var fp1 = ComputeTestFingerprint(slug, md1);
-        var fp2 = ComputeTestFingerprint(slug, md2);
+        var fp1 = await ComputeProductionFingerprintAsync(slug, md1);
+        var fp2 = await ComputeProductionFingerprintAsync(slug, md2);
 
         Assert.NotEqual(fp1, fp2);
     }
 
     [Fact]
-    public void Fingerprint_IncludesSchemaVersion()
+    public async Task Fingerprint_IncludesSchemaVersion()
     {
         var md = "---\ntitle: Schema\n---\nBody";
 
-        var fp = ComputeTestFingerprint("schema-test", md);
+        var fp = await ComputeProductionFingerprintAsync("schema-test", md);
         Assert.NotNull(fp);
         Assert.Equal(64, fp.Length); // SHA-256 hex
     }
 
     [Fact]
-    public void Fingerprint_First12Chars_UsedForUrl()
+    public async Task Fingerprint_First12Chars_UsedForUrl()
     {
         var md = "---\ntitle: URL Test\n---\nBody";
-        var fp = ComputeTestFingerprint("url-test", md);
+        var fp = await ComputeProductionFingerprintAsync("url-test", md);
 
         var prefix = fp[..12];
         Assert.Equal(12, prefix.Length);
@@ -523,7 +517,7 @@ public class PdfGenerationTests
         Assert.DoesNotContain(pandoc.Args, arg => arg.Contains("Nickname", StringComparison.Ordinal));
     }
 
-    // --- BuildAugmentedMarkdown ---
+    // --- BuildAugmentedBody ---
 
     private static MaterialSource MakeMaterialSource(string raw)
     {
@@ -544,7 +538,7 @@ public class PdfGenerationTests
     }
 
     [Fact]
-    public void BuildAugmentedMarkdown_SectionReplacesMarkerAtExactPosition()
+    public void BuildAugmentedBody_SectionReplacesMarkerAtExactPosition()
     {
         var raw = "---\ntitle: Test\npublished: 2026-01-01\n---\nBefore\n<!-- diagram: k -->\nAfter";
         var src = MakeMaterialSource(raw);
@@ -561,9 +555,9 @@ public class PdfGenerationTests
             new PdfCacheService(new MockToolchainProvider(".")),
             new PdfGenerationManifest(),
             ".")
-            .BuildAugmentedMarkdown(src, sections, logger);
+            .BuildAugmentedBody(src, sections, logger);
 
-        Assert.Contains("---\ntitle: Test\npublished: 2026-01-01\n---", result);
+        Assert.DoesNotContain("title: Test", result);
         Assert.Contains("Before", result);
         Assert.Contains("## Diagram", result);
         Assert.Contains("After", result);
@@ -576,7 +570,7 @@ public class PdfGenerationTests
     }
 
     [Fact]
-    public void BuildAugmentedMarkdown_UnresolvedKey_DropsMarkerAndLogsWarning()
+    public void BuildAugmentedBody_UnresolvedKey_DropsMarkerAndLogsWarning()
     {
         var raw = "---\ntitle: Test\npublished: 2026-01-01\n---\nBefore\n<!-- diagram: unknown -->\nAfter";
         var src = MakeMaterialSource(raw);
@@ -590,7 +584,7 @@ public class PdfGenerationTests
             new PdfCacheService(new MockToolchainProvider(".")),
             new PdfGenerationManifest(),
             ".")
-            .BuildAugmentedMarkdown(src, sections, logger);
+            .BuildAugmentedBody(src, sections, logger);
 
         Assert.DoesNotContain("<!-- diagram: unknown -->", result);
         Assert.Contains("Before", result);
@@ -599,9 +593,9 @@ public class PdfGenerationTests
     }
 
     [Fact]
-    public void BuildAugmentedMarkdown_DuplicateKey_UsesProvidedSection()
+    public void BuildAugmentedBody_DuplicateKey_UsesProvidedSection()
     {
-        // BuildAugmentedMarkdown receives sectionsByKey already resolved
+        // BuildAugmentedBody receives sectionsByKey already resolved
         // (first-wins in GenerateOneAsync). Verifies it substitutes correctly.
         var raw = "---\ntitle: Test\npublished: 2026-01-01\n---\n<!-- diagram: dup -->";
         var src = MakeMaterialSource(raw);
@@ -618,7 +612,7 @@ public class PdfGenerationTests
             new PdfCacheService(new MockToolchainProvider(".")),
             new PdfGenerationManifest(),
             ".")
-            .BuildAugmentedMarkdown(src, sections, logger);
+            .BuildAugmentedBody(src, sections, logger);
 
         Assert.Contains("## First", result);
         Assert.DoesNotContain("## Second", result);
@@ -626,7 +620,7 @@ public class PdfGenerationTests
     }
 
     [Fact]
-    public void BuildAugmentedMarkdown_NoMarkers_ReturnsOriginalContent()
+    public void BuildAugmentedBody_NoMarkers_ReturnsOriginalBody()
     {
         var raw = "---\ntitle: Test\npublished: 2026-01-01\n---\nBody text here";
         var src = MakeMaterialSource(raw);
@@ -640,14 +634,14 @@ public class PdfGenerationTests
             new PdfCacheService(new MockToolchainProvider(".")),
             new PdfGenerationManifest(),
             ".")
-            .BuildAugmentedMarkdown(src, sections, logger);
+            .BuildAugmentedBody(src, sections, logger);
 
-        Assert.Equal(raw, result);
+        Assert.Equal("Body text here", result);
         Assert.Empty(logger.Warnings);
     }
 
     [Fact]
-    public void BuildAugmentedMarkdown_PreservesFrontmatterBlock()
+    public void BuildAugmentedBody_ExcludesFrontmatterBlockFromBodyOutput()
     {
         var raw = "---\ntitle: My Title\npublished: 2026-01-01\ntags:\n  - demo\n---\n<!-- diagram: k -->";
         var src = MakeMaterialSource(raw);
@@ -664,12 +658,10 @@ public class PdfGenerationTests
             new PdfCacheService(new MockToolchainProvider(".")),
             new PdfGenerationManifest(),
             ".")
-            .BuildAugmentedMarkdown(src, sections, logger);
+            .BuildAugmentedBody(src, sections, logger);
 
-        Assert.StartsWith("---", result);
-        Assert.Contains("title: My Title", result);
-        Assert.Contains("tags:", result);
-        Assert.Contains("  - demo", result);
+        Assert.DoesNotContain("title: My Title", result);
+        Assert.Contains("## Diagram", result);
     }
 
     // --- StageMedia ---
@@ -1210,26 +1202,42 @@ public class PdfGenerationTests
         Assert.Equal(PdfGenerationStatus.Generated, secondManifest.GetResult(route)?.Status);
     }
 
-    // --- Helper: compute a deterministic test fingerprint ---
+    // --- Helper: compute a production fingerprint via PdfGeneratorService ---
 
-    private static string ComputeTestFingerprint(string slug, string markdown)
+    private static async Task<string> ComputeProductionFingerprintAsync(string slug, string markdown)
     {
-        // Simplified fingerprint for unit testing (doesn't depend on disk)
-        using var sha = System.Security.Cryptography.SHA256.Create();
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream);
+        using var tempDir = new TempDirectory();
+        var templateDir = Path.Combine(tempDir.Path, "PdfTemplates", "default");
+        Directory.CreateDirectory(templateDir);
+        await File.WriteAllTextAsync(Path.Combine(templateDir, "template.latex"), "$body$");
+        await File.WriteAllTextAsync(Path.Combine(tempDir.Path, ".mmdc.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(tempDir.Path, "package-lock.json"), "{}");
 
-        writer.Write(ToolchainManifest.GeneratorSchemaVersion);
-        writer.Write(markdown);
-        writer.Write("default-template-content");
-        writer.Write(ToolchainManifest.Current.ToFingerprintJson());
-        writer.Write("{}"); // Empty mermaid config
+        var toolchain = new MockToolchainProvider(tempDir.Path);
+        var generator = new PdfGeneratorService(
+            toolchain,
+            new RecordingPdfProcessRunner(),
+            new NoOpMermaidRenderer(),
+            new PdfCacheService(toolchain),
+            new PdfGenerationManifest(),
+            new PdfGeneratorOptions
+            {
+                ContentRoot = tempDir.Path,
+                PipelineRoot = tempDir.Path
+            });
 
-        writer.Flush();
-        stream.Position = 0;
+        var src = MakeMaterialSource(markdown);
+        var named = new MaterialSource
+        {
+            RouteUrl = slug,
+            Slug = slug,
+            SourcePath = src.SourcePath,
+            RawMarkdown = src.RawMarkdown,
+            FrontMatter = src.FrontMatter,
+            BodyStart = src.BodyStart
+        };
 
-        var hash = System.Security.Cryptography.SHA256.HashData(stream);
-        return Convert.ToHexString(hash).ToLowerInvariant();
+        return await generator.ComputeFingerprintAsync(named, CancellationToken.None);
     }
 }
 

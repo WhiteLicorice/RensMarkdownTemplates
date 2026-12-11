@@ -192,7 +192,7 @@ local function is_marker(block, pattern)
 end
 
 -- The ruled, shaded, repeating-header form from the OBE study schedule. This
--- picks how a table is drawn and says nothing about which way the page faces;
+-- picks how a table is drawn and says nothing about which way the page faces.
 -- rotating it is the markers' job.
 local function ruled_table(table_element, title)
   return pandoc.RawBlock("latex", schedule_table(table_element, title))
@@ -238,7 +238,7 @@ transform_blocks = function(blocks)
         end
         if is_marker(candidate, landscape_start) then
           error(
-            "<!-- landscape-start --> inside an open landscape region; "
+            "<!-- landscape-start --> inside an open landscape region. "
               .. "close the first one before opening another"
           )
         end

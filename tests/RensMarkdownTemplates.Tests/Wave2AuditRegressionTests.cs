@@ -228,11 +228,6 @@ public class Wave2AuditRegressionTests
         var mdPath = Path.Combine(tempDir.Path, "doc.md");
         var texPath = Path.Combine(tempDir.Path, "doc.tex");
         await File.WriteAllTextAsync(mdPath, """
-            ---
-            title: Landscape Code
-            published: 2026-03-01
-            ---
-
             <!-- landscape-start -->
 
             ```csharp
@@ -353,7 +348,7 @@ public class Wave2AuditRegressionTests
     }
 
     [Fact]
-    public async Task BuildAugmentedMarkdown_EscapesLatexSpecialsInPdfVariables_WhilePreservingBooleans()
+    public async Task BuildSanitizedPdfVariablesMetadataYaml_EscapesLatexSpecials_WhilePreservingBooleans()
     {
         var raw = """
             ---
@@ -362,7 +357,7 @@ public class Wave2AuditRegressionTests
             pdf:
               variables:
                 documentType: 'Lab & Quiz #1 (100%)'
-                courseCode: 'CMSC_131 $x$ \foo {A} ~ ^'
+                courseCode: 'FIXTURE_101 $x$ \foo {A} ~ ^'
                 omitLicense: true
             ---
             Body text
@@ -377,21 +372,25 @@ public class Wave2AuditRegressionTests
             new PdfGenerationManifest(),
             ".");
 
-        var augmented = generator.BuildAugmentedMarkdown(src, new Dictionary<string, string>(), new CollectingLogger());
+        var metadataYaml = PdfGeneratorService.BuildSanitizedPdfVariablesMetadataYaml(src.RawMarkdown[..src.BodyStart]);
+        Assert.NotNull(metadataYaml);
+        Assert.Contains(@"Lab \& Quiz \#1 (100\%)", metadataYaml);
+        Assert.Contains(@"FIXTURE\_101 \$x\$ \textbackslash{}foo \{A\} \textasciitilde{} \textasciicircum{}", metadataYaml);
+        Assert.Contains("omitLicense: true", metadataYaml);
 
-        Assert.Contains(@"Lab \& Quiz \#1 (100\%)", augmented);
-        Assert.Contains(@"CMSC\_131 \$x\$ \textbackslash{}foo \{A\} \textasciitilde{} \textasciicircum{}", augmented);
-        Assert.Contains("omitLicense: true", augmented);
+        var body = generator.BuildAugmentedBody(src, new Dictionary<string, string>(), new CollectingLogger());
 
-        // Verify real Pandoc renders escaped LaTeX and honors omitLicense: true
+        // Verify real Pandoc renders escaped LaTeX and honors omitLicense: true via --metadata-file
         var pandoc = await ResolvePandocAsync();
         using var tempDir = new TempDirectory();
         var mdPath = Path.Combine(tempDir.Path, "doc.md");
+        var metadataPath = Path.Combine(tempDir.Path, "metadata.yaml");
         var texPath = Path.Combine(tempDir.Path, "doc.tex");
-        await File.WriteAllTextAsync(mdPath, augmented);
+        await File.WriteAllTextAsync(mdPath, body);
+        await File.WriteAllTextAsync(metadataPath, metadataYaml);
 
         var tmplDir = Path.Combine(RepositoryRoot(), "templates", "default");
-        var (exitCode, stderr) = await RunPandocTemplateAsync(pandoc, mdPath, texPath, tmplDir);
+        var (exitCode, stderr) = await RunPandocTemplateAsync(pandoc, mdPath, texPath, tmplDir, metadataPath);
 
         Assert.Equal(0, exitCode);
         Assert.True(File.Exists(texPath), stderr);
@@ -415,11 +414,6 @@ public class Wave2AuditRegressionTests
         var mdPath = Path.Combine(tempDir.Path, "headless.md");
         var texPath = Path.Combine(tempDir.Path, "headless.tex");
         await File.WriteAllTextAsync(mdPath, $$"""
-            ---
-            title: Headless Table
-            published: 2026-03-01
-            ---
-
             ::: {.study-schedule}
             <table>
             <tbody>
@@ -584,10 +578,12 @@ public class Wave2AuditRegressionTests
     private static async Task<string> ResolvePandocAsync()
     {
         var root = RepositoryRoot();
+        using var outputTemp = new TempDirectory();
         var toolchain = new ToolchainProvider(new PdfGeneratorOptions
         {
             ContentRoot = root,
-            PipelineRoot = root
+            PipelineRoot = root,
+            OutputDirectory = outputTemp.Path
         });
         if (await toolchain.BootstrapAsync(NullLogger.Instance) && toolchain.PandocPath is not null)
             return toolchain.PandocPath;
@@ -595,11 +591,11 @@ public class Wave2AuditRegressionTests
     }
 
     private static async Task<(int ExitCode, string StdErr)> RunPandocTemplateAsync(
-        string pandocPath, string mdPath, string texPath, string tmplDir)
+        string pandocPath, string mdPath, string texPath, string tmplDir, string? metadataPath = null)
     {
         var args = new List<string>
         {
-            "--from", "markdown+lists_without_preceding_blankline",
+            "--from", "markdown-yaml_metadata_block+lists_without_preceding_blankline",
             "--to", "latex",
             "--template", Path.Combine(tmplDir, "template.latex"),
             "--output", texPath,
@@ -607,9 +603,14 @@ public class Wave2AuditRegressionTests
             "--lua-filter", Path.Combine(tmplDir, "code-block.lua"),
             "--lua-filter", Path.Combine(tmplDir, "page-break.lua"),
             "--lua-filter", Path.Combine(tmplDir, "wide-table.lua"),
-            "-MtemplateAssets=template-assets",
-            mdPath
+            "-MtemplateAssets=template-assets"
         };
+        if (metadataPath is not null)
+        {
+            args.Add("--metadata-file");
+            args.Add(metadataPath);
+        }
+        args.Add(mdPath);
 
         var start = new ProcessStartInfo(pandocPath)
         {

@@ -237,7 +237,7 @@ public class DiagramMarkerTests
         };
 
         var segments = DiagramMarkers.ResolveSegments(html, diagrams);
-        // Only html segment — unreferenced diagram not rendered
+        // Only html segment, so unreferenced diagram is not rendered
         Assert.Single(segments);
         Assert.Equal("<p>Body</p>", segments[0].Html);
         Assert.Null(segments[0].Diagram);
@@ -293,7 +293,7 @@ public class DiagramMarkerTests
     public void Substitute_MultipleBacktickLengths_MatchesPairsCorrectly()
     {
         var markdown = "````\n<!-- diagram: x -->\n````\n```\n<!-- diagram: y -->\n```";
-        // x is inside 4-backtick fence, y is inside 3-backtick fence — both ignored
+        // x is inside 4-backtick fence and y is inside 3-backtick fence, so both are ignored
         var result = DiagramMarkers.Substitute(markdown, _ => "[DIAGRAM]");
         Assert.DoesNotContain("[DIAGRAM]", result);
     }
@@ -422,5 +422,73 @@ public class DiagramMarkerTests
         var dups = DiagramMarkers.FindDuplicateKeys(diagrams);
         Assert.Single(dups);
         Assert.Contains("real", dups);
+    }
+
+    [Fact]
+    public void GetFencedRanges_TabIndentedFenceOpener_IsNotAFence()
+    {
+        var markdown = "\t```\n<!-- diagram: after-tab-fence -->\n\t```";
+        var keys = DiagramMarkers.FindReferencedKeys(markdown);
+        Assert.Single(keys);
+        Assert.Contains("after-tab-fence", keys);
+    }
+
+    [Fact]
+    public void GetFencedRanges_SpaceThenTabIndent_ExceedsThreeColumnsAndIsNotAFence()
+    {
+        var markdown = " \t```\n<!-- diagram: visible -->\n \t```";
+        var keys = DiagramMarkers.FindReferencedKeys(markdown);
+        Assert.Single(keys);
+        Assert.Contains("visible", keys);
+    }
+
+    [Fact]
+    public void GetFencedRanges_TabIndentedCloser_DoesNotCloseOpenFence()
+    {
+        var markdown = "```\n\t```\n<!-- diagram: still-inside -->\n```\n<!-- diagram: outside -->";
+        var keys = DiagramMarkers.FindReferencedKeys(markdown);
+        Assert.Single(keys);
+        Assert.Contains("outside", keys);
+        Assert.DoesNotContain("still-inside", keys);
+    }
+
+    [Fact]
+    public void GetFencedRanges_BlockquoteNestedFence_IgnoresInnerMarkerAndClosesCleanly()
+    {
+        var markdown = "> ```csharp\n> <!-- diagram: inside-bq -->\n> ```\n<!-- diagram: after-bq -->";
+        var keys = DiagramMarkers.FindReferencedKeys(markdown);
+        Assert.Single(keys);
+        Assert.Contains("after-bq", keys);
+        Assert.DoesNotContain("inside-bq", keys);
+    }
+
+    [Fact]
+    public void GetFencedRanges_BlockquoteExit_ClosesOpenFenceBeforeNextLine()
+    {
+        var markdown = "> ```\n> <!-- diagram: inside-bq -->\n<!-- diagram: after-exit -->";
+        var keys = DiagramMarkers.FindReferencedKeys(markdown);
+        Assert.Single(keys);
+        Assert.Contains("after-exit", keys);
+        Assert.DoesNotContain("inside-bq", keys);
+    }
+
+    [Fact]
+    public void GetFencedRanges_UnorderedListNestedFence_IgnoresInnerMarkerAndClosesCleanly()
+    {
+        var markdown = "- ```\n  <!-- diagram: inside-list -->\n  ```\n<!-- diagram: after-list -->";
+        var keys = DiagramMarkers.FindReferencedKeys(markdown);
+        Assert.Single(keys);
+        Assert.Contains("after-list", keys);
+        Assert.DoesNotContain("inside-list", keys);
+    }
+
+    [Fact]
+    public void GetFencedRanges_OrderedListNestedFence_IgnoresInnerMarkerAndClosesCleanly()
+    {
+        var markdown = "1. ```\n   <!-- diagram: inside-ol -->\n   ```\n<!-- diagram: after-ol -->";
+        var keys = DiagramMarkers.FindReferencedKeys(markdown);
+        Assert.Single(keys);
+        Assert.Contains("after-ol", keys);
+        Assert.DoesNotContain("inside-ol", keys);
     }
 }

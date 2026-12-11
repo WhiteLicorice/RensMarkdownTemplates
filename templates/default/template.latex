@@ -1,5 +1,5 @@
 % Unified Pandoc LaTeX template for UP Visayas DPSM course materials.
-% Formal syllabus metadata selects compact OBE typography; wide tables use
+% Formal syllabus metadata selects compact OBE typography, and wide tables use
 % the shared ruled landscape renderer in every document type.
 
 \documentclass[a4paper,$if(pdf.variables.academicTerm)$10pt$else$11pt$endif$]{article}

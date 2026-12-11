@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 
 namespace RensMarkdownTemplates.Services;
@@ -14,7 +16,11 @@ public interface IMermaidRenderer
 
 public class MermaidRenderer : IMermaidRenderer
 {
+    internal const string NoSandboxEnvironmentVariable = "MERMAID_NO_SANDBOX";
+    internal const string CiEnvironmentVariable = "CI";
+
     private readonly IProcessRunner _processRunner;
+    private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly string _mmdcPath;
     private readonly string _configPath;
     private readonly string _cssPath;
@@ -22,9 +28,13 @@ public class MermaidRenderer : IMermaidRenderer
     private readonly string _nodePath;
     private readonly string _puppeteerCache;
 
-    public MermaidRenderer(IToolchainProvider toolchain, IProcessRunner processRunner)
+    public MermaidRenderer(
+        IToolchainProvider toolchain,
+        IProcessRunner processRunner,
+        Func<string, string?>? getEnvVar = null)
     {
         _processRunner = processRunner;
+        _getEnvironmentVariable = getEnvVar ?? Environment.GetEnvironmentVariable;
 
         // Platform-independent entry point
         _mmdcPath = Path.Combine(toolchain.NodeModulesPath, "@mermaid-js", "mermaid-cli", "src", "cli.js");
@@ -37,6 +47,10 @@ public class MermaidRenderer : IMermaidRenderer
     }
 
     public bool IsAvailable => File.Exists(_nodePath) && File.Exists(_mmdcPath);
+
+    internal static bool ShouldDisableSandbox(Func<string, string?> getEnvVar) =>
+        PdfGeneratorService.IsEnabled(getEnvVar(NoSandboxEnvironmentVariable)) ||
+        PdfGeneratorService.IsEnabled(getEnvVar(CiEnvironmentVariable));
 
     public async Task<bool> RenderToPdfAsync(string mermaidDefinition, string outputPdfPath,
         string inputFile, ILogger logger, CancellationToken ct = default)
@@ -53,6 +67,7 @@ public class MermaidRenderer : IMermaidRenderer
             return false;
         }
 
+        string? temporaryPuppeteerConfig = null;
         try
         {
             await File.WriteAllTextAsync(inputFile, mermaidDefinition, ct);
@@ -67,7 +82,14 @@ public class MermaidRenderer : IMermaidRenderer
                 "--pdfFit"
             };
 
-            if (File.Exists(_puppeteerConfigPath))
+            if (ShouldDisableSandbox(_getEnvironmentVariable))
+            {
+                temporaryPuppeteerConfig = await WriteNoSandboxPuppeteerConfigAsync(
+                    Path.GetDirectoryName(inputFile)!, _puppeteerConfigPath, ct);
+                args.Add("-p");
+                args.Add(temporaryPuppeteerConfig);
+            }
+            else if (File.Exists(_puppeteerConfigPath))
             {
                 args.Add("-p");
                 args.Add(_puppeteerConfigPath);
@@ -130,6 +152,44 @@ public class MermaidRenderer : IMermaidRenderer
             logger.LogWarning(ex, "Mermaid render failed");
             return false;
         }
+        finally
+        {
+            if (temporaryPuppeteerConfig is not null && File.Exists(temporaryPuppeteerConfig))
+            {
+                try { File.Delete(temporaryPuppeteerConfig); } catch { }
+            }
+        }
+    }
+
+    private static async Task<string> WriteNoSandboxPuppeteerConfigAsync(
+        string workDir, string baseConfigPath, CancellationToken ct)
+    {
+        JsonObject config;
+        if (File.Exists(baseConfigPath))
+        {
+            var parsed = JsonNode.Parse(await File.ReadAllTextAsync(baseConfigPath, ct)) as JsonObject;
+            config = parsed ?? new JsonObject();
+        }
+        else
+        {
+            config = new JsonObject();
+        }
+
+        var args = config["args"] as JsonArray ?? new JsonArray();
+        config["args"] = args;
+
+        foreach (var flag in new[] { "--no-sandbox", "--disable-setuid-sandbox" })
+        {
+            if (!args.Any(item => string.Equals(item?.GetValue<string>(), flag, StringComparison.Ordinal)))
+                args.Add(flag);
+        }
+
+        var configPath = Path.Combine(workDir, $"puppeteer-no-sandbox-{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(configPath, config.ToJsonString(new JsonSerializerOptions
+        {
+            WriteIndented = true
+        }), ct);
+        return configPath;
     }
 
     private static string FindNode()
@@ -138,15 +198,14 @@ public class MermaidRenderer : IMermaidRenderer
         {
             try
             {
-                var name = OperatingSystem.IsWindows() ? "node.exe" : "node";
-                var full = Path.Combine(dir, name);
-                if (File.Exists(full)) return full;
+                var candidate = Path.Combine(dir, OperatingSystem.IsWindows() ? "node.exe" : "node");
+                if (File.Exists(candidate)) return candidate;
             }
             catch { }
         }
-        return "node";
+        return OperatingSystem.IsWindows() ? "node.exe" : "node";
     }
 
-    private static string Truncate(string s, int n) =>
-        s.Length <= n ? s : s[..n] + "...";
+    private static string Truncate(string s, int max) =>
+        s.Length <= max ? s : s[..max] + "...";
 }

@@ -50,8 +50,10 @@ public class PdfGeneratorService
     private readonly IReadOnlyList<string>? _materialFiles;
     private readonly bool _includeDrafts;
     private readonly bool _includeExternalDownloads;
+    private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly bool _onlyCachedTectonic;
     private readonly string? _tectonicCacheDirectory;
+    private readonly bool _writeGitHubStepSummary;
 
     internal const string ExternalDiagnostic = "External download link declared in frontmatter";
     internal const string OnlyCachedEnvironmentVariable = "PDF_TECTONIC_ONLY_CACHED";
@@ -87,27 +89,33 @@ public class PdfGeneratorService
         IMermaidRenderer mermaid,
         IPdfCacheService cache,
         PdfGenerationManifest manifest,
-        PdfGeneratorOptions options)
+        PdfGeneratorOptions options,
+        Func<string, string?>? getEnvVar = null)
     {
         _toolchain = toolchain;
         _processRunner = processRunner;
         _mermaid = mermaid;
         _cache = cache;
         _manifest = manifest;
+        _getEnvironmentVariable = getEnvVar ?? Environment.GetEnvironmentVariable;
         _contentRoot = Path.GetFullPath(options.ContentRoot);
         _materialsDirectory = options.ResolveMaterialsDirectory();
         _materialFiles = options.MaterialFiles;
         _includeDrafts = options.IncludeDrafts;
         _includeExternalDownloads = options.IncludeExternalDownloads;
+        _writeGitHubStepSummary = options.WriteGitHubStepSummary;
         _onlyCachedTectonic = options.OnlyCachedTectonic ||
-            IsEnabled(Environment.GetEnvironmentVariable(OnlyCachedEnvironmentVariable));
+            IsEnabled(_getEnvironmentVariable(OnlyCachedEnvironmentVariable));
         var configuredCache = string.IsNullOrWhiteSpace(options.TectonicCacheDirectory)
-            ? Environment.GetEnvironmentVariable(CacheDirectoryEnvironmentVariable)
+            ? _getEnvironmentVariable(CacheDirectoryEnvironmentVariable)
             : options.TectonicCacheDirectory;
         _tectonicCacheDirectory = string.IsNullOrWhiteSpace(configuredCache)
             ? null
             : configuredCache;
     }
+
+    internal static bool IsValidTemplateName(string? templateName) =>
+        !string.IsNullOrEmpty(templateName) && ValidTemplate.IsMatch(templateName);
 
     internal static bool IsEnabled(string? value) =>
         string.Equals(value, "1", StringComparison.Ordinal) ||
@@ -744,19 +752,12 @@ public class PdfGeneratorService
         });
     }
 
-    internal string BuildAugmentedMarkdown(MaterialSource src, Dictionary<string, string> sectionsByKey, ILogger logger)
-    {
-        // Keep frontmatter intact, escaping LaTeX specials in pdf.variables.* strings
-        var fmBlock = EscapeFrontMatterPdfVariables(src.RawMarkdown[..src.BodyStart]);
-        return fmBlock + BuildAugmentedBody(src, sectionsByKey, logger);
-    }
-
     /// <summary>
     /// Copies every image the body references into <paramref name="workDir"/> and
     /// rewrites the references to point at those copies.
     /// </summary>
     /// <remarks>
-    /// Pandoc writes an image path into the LaTeX verbatim; it never moves the file.
+    /// Pandoc writes an image path into the LaTeX verbatim and never moves the file.
     /// Tectonic then runs with its working directory set to <paramref name="workDir"/>,
     /// so a path such as <c>media/figure-1.png</c> resolves against the work directory
     /// rather than against the document, and graphicx cannot find it. Staging the file
@@ -1041,56 +1042,6 @@ public class PdfGeneratorService
             }
         }
         return sb.ToString();
-    }
-
-    private static string EscapeFrontMatterPdfVariables(string fmBlock)
-    {
-        if (string.IsNullOrEmpty(fmBlock))
-            return fmBlock;
-
-        var match = FrontMatterBlock.Match(fmBlock);
-        if (!match.Success)
-            return fmBlock;
-
-        var yaml = new YamlStream();
-        try
-        {
-            using var reader = new StringReader(match.Groups["yaml"].Value);
-            yaml.Load(reader);
-        }
-        catch
-        {
-            return fmBlock;
-        }
-
-        if (yaml.Documents.Count == 0 || yaml.Documents[0].RootNode is not YamlMappingNode root)
-            return fmBlock;
-
-        if (!TryGetMappingChild(root, "pdf", out var pdfNode) || pdfNode is not YamlMappingNode pdfMap)
-            return fmBlock;
-
-        if (!TryGetMappingChild(pdfMap, "variables", out var varsNode) || varsNode is not YamlMappingNode varsMap)
-            return fmBlock;
-
-        var changed = EscapeYamlNode(varsMap);
-
-        if (!changed)
-            return fmBlock;
-
-        using var writer = new StringWriter();
-        yaml.Save(writer, assignAnchors: false);
-        var serialized = writer.ToString().Replace("\r\n", "\n");
-        if (serialized.EndsWith("...\n", StringComparison.Ordinal))
-            serialized = serialized[..^"...\n".Length];
-        if (!serialized.EndsWith('\n'))
-            serialized += "\n";
-
-        var newline = fmBlock.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var bom = fmBlock.StartsWith('\uFEFF') ? "\uFEFF" : "";
-        if (newline != "\n")
-            serialized = serialized.Replace("\n", newline);
-
-        return $"{bom}---{newline}{serialized}---{newline}";
     }
 
     internal static string? BuildSanitizedPdfVariablesMetadataYaml(string fmBlock)
@@ -1586,7 +1537,7 @@ public class PdfGeneratorService
         return slash >= 0 ? route[(slash + 1)..] : route;
     }
 
-    private async Task<string> ComputeFingerprintAsync(MaterialSource src, CancellationToken ct)
+    internal async Task<string> ComputeFingerprintAsync(MaterialSource src, CancellationToken ct)
     {
         using var sha = System.Security.Cryptography.SHA256.Create();
 
@@ -1731,9 +1682,11 @@ public class PdfGeneratorService
                     logger.LogWarning("  {Url}: {Diag}", url, r.Diagnostic);
         }
 
-        // GitHub step summary
-        var stepSum = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
-        if (stepSum is not null)
+        // GitHub step summary (opt-in via PdfGeneratorOptions.WriteGitHubStepSummary)
+        var stepSum = _writeGitHubStepSummary
+            ? _getEnvironmentVariable("GITHUB_STEP_SUMMARY")
+            : null;
+        if (!string.IsNullOrWhiteSpace(stepSum))
         {
             try
             {

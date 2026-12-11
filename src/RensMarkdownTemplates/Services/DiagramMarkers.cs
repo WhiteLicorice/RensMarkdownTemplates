@@ -5,7 +5,7 @@ namespace RensMarkdownTemplates.Services;
 
 public static class DiagramMarkers
 {
-    // Own-line only; tolerant of horizontal whitespace and CRLF. Keys: kebab-case.
+    // Own-line only, tolerant of horizontal whitespace and CRLF. Keys use kebab-case.
     private static readonly Regex MarkerLine = new(
         @"^[ \t]*<!--\s*diagram:\s*(?<key>[a-z0-9]+(?:-[a-z0-9]+)*)\s*-->[ \t]*\r?$",
         RegexOptions.Multiline | RegexOptions.Compiled);
@@ -17,8 +17,8 @@ public static class DiagramMarkers
 
     /// <summary>
     /// Returns (contentStart, contentEnd) ranges for fenced code blocks (``` and ~~~).
-    /// Uses CommonMark line-based state machine: labeled fences (```csharp), indented
-    /// fences (≤3 spaces), tilde fences, and unclosed fences are all handled correctly.
+    /// Uses CommonMark line-based state machine with 4-column tab stops and container
+    /// prefix tracking for blockquotes and list markers.
     /// Markers inside these ranges are ignored by FindReferencedKeys and Substitute.
     /// </summary>
     internal static List<(int start, int end)> GetFencedRanges(string text, bool includeDelimiters = false)
@@ -28,6 +28,8 @@ public static class DiagramMarkers
         bool inFence = false;
         char fenceChar = '\0';
         int fenceLen = 0;
+        int fenceBlockquoteDepth = 0;
+        int fenceListBaseIndent = 0;
         int rangeStart = 0;
 
         while (pos < text.Length)
@@ -42,37 +44,50 @@ public static class DiagramMarkers
                 contentLen--;
 
             var line = text.AsSpan(pos, contentLen);
+            var (bqDepth, afterBqIndex, afterBqColumn) = StripBlockquotePrefixes(line);
 
-            int indent = 0;
-            while (indent < line.Length && (line[indent] == ' ' || line[indent] == '\t'))
-                indent++;
+            if (inFence && bqDepth < fenceBlockquoteDepth)
+            {
+                ranges.Add((rangeStart, pos));
+                inFence = false;
+            }
 
             if (!inFence)
             {
-                if (indent <= 3 && line.Length - indent >= 3)
+                var (contentIndex, baseColumn, hasListPrefix) =
+                    StripListContainerPrefixes(line, afterBqIndex, afterBqColumn);
+                var (wsEnd, wsColumn) = SkipHorizontalWhitespace(line, contentIndex, baseColumn);
+                var visualIndent = wsColumn - baseColumn;
+
+                if (visualIndent <= 3 && line.Length - wsEnd >= 3)
                 {
-                    char c = line[indent];
+                    char c = line[wsEnd];
                     if (c == '`' || c == '~')
                     {
                         int runLen = 0;
-                        while (indent + runLen < line.Length && line[indent + runLen] == c)
+                        while (wsEnd + runLen < line.Length && line[wsEnd + runLen] == c)
                             runLen++;
 
-                        if (runLen >= 3 && IsValidFenceOpener(line, indent, runLen, c))
+                        if (runLen >= 3 && IsValidFenceOpener(line, wsEnd, runLen, c))
                         {
                             inFence = true;
                             fenceChar = c;
                             fenceLen = runLen;
+                            fenceBlockquoteDepth = bqDepth;
+                            fenceListBaseIndent = hasListPrefix ? (baseColumn - afterBqColumn) : 0;
                             rangeStart = includeDelimiters ? pos : nextPos;
                         }
                     }
                 }
             }
-            else
+            else if (bqDepth == fenceBlockquoteDepth)
             {
-                if (indent <= 3 && line.Length - indent >= fenceLen && line[indent] == fenceChar)
+                var (wsEnd, wsColumn) = SkipHorizontalWhitespace(line, afterBqIndex, afterBqColumn);
+                var relativeIndent = (wsColumn - afterBqColumn) - fenceListBaseIndent;
+
+                if (relativeIndent <= 3 && line.Length - wsEnd >= fenceLen && line[wsEnd] == fenceChar)
                 {
-                    if (IsFenceCloser(line, indent, fenceChar, fenceLen))
+                    if (IsFenceCloser(line, wsEnd, fenceChar, fenceLen))
                     {
                         ranges.Add((rangeStart, includeDelimiters ? nextPos : pos));
                         inFence = false;
@@ -87,6 +102,136 @@ public static class DiagramMarkers
             ranges.Add((rangeStart, text.Length));
 
         return ranges;
+    }
+
+    private static int AdvanceVisualColumn(int column, char ch) =>
+        ch == '\t' ? column + (4 - (column % 4)) : column + 1;
+
+    private static (int Index, int Column) SkipHorizontalWhitespace(
+        ReadOnlySpan<char> line, int startIndex, int startColumn)
+    {
+        int i = startIndex;
+        int col = startColumn;
+        while (i < line.Length && (line[i] == ' ' || line[i] == '\t'))
+        {
+            col = AdvanceVisualColumn(col, line[i]);
+            i++;
+        }
+        return (i, col);
+    }
+
+    private static (int Depth, int Index, int Column) StripBlockquotePrefixes(ReadOnlySpan<char> line)
+    {
+        int i = 0;
+        int col = 0;
+        int depth = 0;
+
+        while (i < line.Length)
+        {
+            var (wsEnd, wsCol) = SkipHorizontalWhitespace(line, i, col);
+            if (wsCol - col <= 3 && wsEnd < line.Length && line[wsEnd] == '>')
+            {
+                i = wsEnd + 1;
+                col = wsCol + 1;
+                depth++;
+
+                // CommonMark consumes one optional space after '>'.
+                // A tab after '>' advances to the next 4-column stop, where one column
+                // serves as the optional space and any remaining columns remain indent.
+                if (i < line.Length && line[i] == ' ')
+                {
+                    i++;
+                    col++;
+                }
+                else if (i < line.Length && line[i] == '\t')
+                {
+                    col++;
+                }
+
+                continue;
+            }
+            break;
+        }
+
+        return (depth, i, col);
+    }
+
+    private static (int Index, int BaseColumn, bool HasListPrefix) StripListContainerPrefixes(
+        ReadOnlySpan<char> line, int startIndex, int startColumn)
+    {
+        int i = startIndex;
+        int col = startColumn;
+        bool hasListPrefix = false;
+
+        while (i < line.Length)
+        {
+            var (wsEnd, wsCol) = SkipHorizontalWhitespace(line, i, col);
+            if (wsCol - col > 3 || wsEnd >= line.Length)
+                break;
+
+            if (TryMatchListMarker(line, wsEnd, wsCol, out var afterMarkerIndex, out var afterMarkerCol))
+            {
+                i = afterMarkerIndex;
+                col = afterMarkerCol;
+                hasListPrefix = true;
+                continue;
+            }
+
+            break;
+        }
+
+        return (i, col, hasListPrefix);
+    }
+
+    private static bool TryMatchListMarker(
+        ReadOnlySpan<char> line, int markerIndex, int markerCol,
+        out int afterIndex, out int afterCol)
+    {
+        afterIndex = markerIndex;
+        afterCol = markerCol;
+
+        char ch = line[markerIndex];
+
+        // Unordered list marker ('-', '+', '*') or Pandoc definition list marker (':')
+        // followed by horizontal whitespace.
+        if ((ch == '-' || ch == '+' || ch == '*' || ch == ':') &&
+            markerIndex + 1 < line.Length &&
+            (line[markerIndex + 1] == ' ' || line[markerIndex + 1] == '\t'))
+        {
+            afterIndex = markerIndex + 2;
+            afterCol = AdvanceVisualColumn(markerCol + 1, line[markerIndex + 1]);
+            return true;
+        }
+
+        // Pandoc auto-numbered ordered list marker ('#.' or '#)') followed by whitespace.
+        if (ch == '#' &&
+            markerIndex + 2 < line.Length &&
+            (line[markerIndex + 1] == '.' || line[markerIndex + 1] == ')') &&
+            (line[markerIndex + 2] == ' ' || line[markerIndex + 2] == '\t'))
+        {
+            afterIndex = markerIndex + 3;
+            afterCol = AdvanceVisualColumn(markerCol + 2, line[markerIndex + 2]);
+            return true;
+        }
+
+        // Ordered list marker: 1-9 ASCII digits followed by '.' or ')' and whitespace.
+        if (char.IsAsciiDigit(ch))
+        {
+            int k = markerIndex;
+            while (k < line.Length && char.IsAsciiDigit(line[k]) && k - markerIndex < 9)
+                k++;
+            if (k + 1 < line.Length &&
+                (line[k] == '.' || line[k] == ')') &&
+                (line[k + 1] == ' ' || line[k + 1] == '\t'))
+            {
+                int markerWidth = (k - markerIndex) + 1;
+                afterIndex = k + 2;
+                afterCol = AdvanceVisualColumn(markerCol + markerWidth, line[k + 1]);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsValidFenceOpener(ReadOnlySpan<char> line, int indent, int runLen, char c)
@@ -141,7 +286,7 @@ public static class DiagramMarkers
         return keys;
     }
 
-    // PDF path: replace each marker line with resolve(key); null result drops the marker line.
+    // PDF path: replace each marker line with resolve(key). A null result drops the marker line.
     // Markers inside fenced code blocks are left untouched.
     public static string Substitute(string markdown, Func<string, string?> resolve)
     {
@@ -203,7 +348,7 @@ public static class DiagramMarkers
 
     /// <summary>
     /// Returns keys that appear more than once across diagrams with non-blank keys.
-    /// Used by callers to emit one warning per duplicate; CI backstop is hygiene test.
+    /// Used by callers to emit one warning per duplicate. The CI backstop is the hygiene test.
     /// </summary>
     public static HashSet<string> FindDuplicateKeys(IReadOnlyList<LearningDiagram> diagrams)
     {
