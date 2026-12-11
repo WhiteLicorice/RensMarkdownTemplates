@@ -180,7 +180,7 @@ public class ToolchainProvider : IToolchainProvider
                 try
                 {
                     using var client = _httpClientFactory();
-                    var response = await client.GetAsync(archive.Url,
+                    using var response = await client.GetAsync(archive.Url,
                         HttpCompletionOption.ResponseHeadersRead, ct);
                     response.EnsureSuccessStatusCode();
 

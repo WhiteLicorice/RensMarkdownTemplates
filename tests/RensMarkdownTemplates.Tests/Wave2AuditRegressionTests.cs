@@ -496,6 +496,7 @@ public class Wave2AuditRegressionTests
     {
         Assert.Throws<ArgumentException>(() => Program.ParseArguments(["positional"]));
         Assert.Throws<ArgumentException>(() => Program.ParseArguments(["--input"]));
+        Assert.Throws<ArgumentException>(() => Program.ParseArguments(["--unknown", "value"]));
     }
 
     // --- Finding 8: MarkdownFrontMatter.Published defaults to default(DateTime) ---
@@ -623,9 +624,11 @@ public class Wave2AuditRegressionTests
 
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start Pandoc");
-        var stderr = await process.StandardError.ReadToEndAsync();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdoutTask, stderrTask);
         await process.WaitForExitAsync();
-        return (process.ExitCode, stderr);
+        return (process.ExitCode, await stderrTask);
     }
 
     private static string RepositoryRoot()

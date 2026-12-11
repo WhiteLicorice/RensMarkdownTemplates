@@ -16,7 +16,17 @@ if (!string.Equals(args[0], "render", StringComparison.OrdinalIgnoreCase))
     return 2;
 }
 
-var values = ParseArguments(args[1..]);
+Dictionary<string, string> values;
+try
+{
+    values = ParseArguments(args[1..]);
+}
+catch (ArgumentException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    PrintUsage();
+    return 2;
+}
 if (!values.TryGetValue("input", out var inputValue) ||
     !values.TryGetValue("output", out var outputValue))
 {
@@ -128,6 +138,15 @@ static void PrintUsage()
 
 public partial class Program
 {
+    private static readonly HashSet<string> KnownValueOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "input",
+        "output",
+        "content-root",
+        "cache-root",
+        "pipeline-root"
+    };
+
     internal static Dictionary<string, string> ParseArguments(string[] arguments)
     {
         var parsed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -143,6 +162,9 @@ public partial class Program
                 parsed[key] = "true";
                 continue;
             }
+
+            if (!KnownValueOptions.Contains(key))
+                throw new ArgumentException($"Unknown option: --{key}.");
 
             if (++index >= arguments.Length)
                 throw new ArgumentException($"Missing value for --{key}.");

@@ -630,9 +630,11 @@ public class Wave3AuditRegressionTests
 
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start Pandoc");
-        var stderr = await process.StandardError.ReadToEndAsync();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdoutTask, stderrTask);
         await process.WaitForExitAsync();
-        return (process.ExitCode, stderr);
+        return (process.ExitCode, await stderrTask);
     }
 
     private static string RepositoryRoot()

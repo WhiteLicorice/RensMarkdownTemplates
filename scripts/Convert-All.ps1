@@ -13,6 +13,17 @@ function Get-Sha256 {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Get-Utf8Sha256 {
+    param([Parameter(Mandatory)][string] $Text)
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha256.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha256.Dispose()
+    }
+}
+
 function Test-MarpDocument {
     param([Parameter(Mandatory)][string] $Path)
     $content = [IO.File]::ReadAllText($Path)
@@ -89,10 +100,7 @@ function Get-ReferencedMediaHash {
         $hash = Get-Sha256 -Path $_
         "$rel=$hash"
     }) -join "`n"
-    $bytes = [Text.Encoding]::UTF8.GetBytes($signature)
-    return ([BitConverter]::ToString(
-        [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
-    )).Replace('-', '').ToLowerInvariant()
+    return Get-Utf8Sha256 -Text $signature
 }
 
 $repositoryRootPath = (Resolve-Path -LiteralPath $RepositoryRoot).Path
@@ -116,16 +124,14 @@ $pipelineFiles = @(
     Get-Item -LiteralPath (Join-Path $pipelineRoot '.mmdc.json')
     Get-Item -LiteralPath (Join-Path $pipelineRoot 'mermaid.css')
     Get-Item -LiteralPath (Join-Path $pipelineRoot 'package-lock.json')
+    Get-Item -LiteralPath (Join-Path $pipelineRoot '.puppeteerrc.cjs')
     Get-Item -LiteralPath (Join-Path $pipelineRoot 'puppeteer-config.json')
     Get-Item -LiteralPath $PSCommandPath
 )
 $pipelineSignature = ($pipelineFiles | Sort-Object FullName | ForEach-Object {
     Get-Sha256 -Path $_.FullName
 }) -join "`n"
-$pipelineHashBytes = [Text.Encoding]::UTF8.GetBytes($pipelineSignature)
-$pipelineHash = ([BitConverter]::ToString(
-    [Security.Cryptography.SHA256]::Create().ComputeHash($pipelineHashBytes)
-)).Replace('-', '').ToLowerInvariant()
+$pipelineHash = Get-Utf8Sha256 -Text $pipelineSignature
 
 $relativeMarkdownPaths = @(
     git -C $repositoryRootPath ls-files --cached --others --exclude-standard |
@@ -166,10 +172,7 @@ foreach ($relativePath in $relativeMarkdownPaths) {
     }
 
     $normalizedRelativePath = $relativePath.Replace('\', '/')
-    $relativeBytes = [Text.Encoding]::UTF8.GetBytes($normalizedRelativePath)
-    $cacheKey = ([BitConverter]::ToString(
-        [Security.Cryptography.SHA256]::Create().ComputeHash($relativeBytes)
-    )).Replace('-', '').ToLowerInvariant()
+    $cacheKey = Get-Utf8Sha256 -Text $normalizedRelativePath
     $statePath = Join-Path $stateDirectory "$cacheKey.json"
 
     if ($pdfIgnoredPaths.Contains($normalizedRelativePath)) {
@@ -250,7 +253,7 @@ foreach ($relativePath in $relativeMarkdownPaths) {
             output = $outputRelative
             generatedAtUtc = [DateTime]::UtcNow.ToString('o')
         }
-        $temporaryState = "$statePath.tmp"
+        $temporaryState = "$statePath.$([Guid]::NewGuid().ToString('N')).tmp"
         $state | ConvertTo-Json | Set-Content -LiteralPath $temporaryState -Encoding UTF8
         Move-Item -LiteralPath $temporaryState -Destination $statePath -Force
         Write-Output "BUILT $relativePath"

@@ -505,7 +505,7 @@ public class PdfGeneratorService
         if (src.FrontMatter.NoDeadline)
             args.Add("-Mno-deadline=true");
 
-        // First tag, normalized (uppercase, hyphens → spaces) for footer
+        // First tag, normalized (uppercase, hyphens to spaces) as the template CourseCode fallback
         if (src.FrontMatter.Tags.Count > 0)
             AddMeta("firstTag", string.Join(" ", src.FrontMatter.Tags[0]
                 .Split('-').Select(s => s.ToUpperInvariant())));
@@ -1339,27 +1339,37 @@ public class PdfGeneratorService
             {
                 var next = Path.Combine(prefix, segments[i]);
                 FileSystemInfo? fsi = null;
-                if (File.Exists(next))
+                string? linkTarget;
+                try
                 {
-                    fsi = new FileInfo(next);
-                }
-                else if (Directory.Exists(next))
-                {
-                    fsi = new DirectoryInfo(next);
-                }
-                else
-                {
-                    var fi = new FileInfo(next);
-                    if (fi.LinkTarget is not null)
+                    if (File.Exists(next))
                     {
-                        fsi = fi;
+                        fsi = new FileInfo(next);
+                    }
+                    else if (Directory.Exists(next))
+                    {
+                        fsi = new DirectoryInfo(next);
                     }
                     else
                     {
-                        var di = new DirectoryInfo(next);
-                        if (di.LinkTarget is not null)
-                            fsi = di;
+                        var fi = new FileInfo(next);
+                        if (fi.LinkTarget is not null)
+                        {
+                            fsi = fi;
+                        }
+                        else
+                        {
+                            var di = new DirectoryInfo(next);
+                            if (di.LinkTarget is not null)
+                                fsi = di;
+                        }
                     }
+
+                    linkTarget = fsi?.LinkTarget;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return null;
                 }
 
                 if (fsi is null)
@@ -1370,7 +1380,7 @@ public class PdfGeneratorService
                     return Path.GetFullPath(prefix);
                 }
 
-                if (fsi.LinkTarget is not null)
+                if (linkTarget is not null)
                 {
                     if (++hops > maxSymlinkHops)
                         return null;
@@ -1381,11 +1391,11 @@ public class PdfGeneratorService
                         var resolved = fsi.ResolveLinkTarget(returnFinalTarget: false);
                         target = resolved is not null
                             ? resolved.FullName
-                            : Path.IsPathRooted(fsi.LinkTarget)
-                                ? Path.GetFullPath(fsi.LinkTarget)
-                                : Path.GetFullPath(Path.Combine(prefix, fsi.LinkTarget));
+                            : Path.IsPathRooted(linkTarget)
+                                ? Path.GetFullPath(linkTarget)
+                                : Path.GetFullPath(Path.Combine(prefix, linkTarget));
                     }
-                    catch (IOException)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         return null;
                     }
@@ -1597,8 +1607,11 @@ public class PdfGeneratorService
             HashEntry("mermaid.css", await File.ReadAllBytesAsync(mermaidCssPath, ct));
 
         // Media paths (sorted, one entry per distinct file)
+        var mediaPathComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
         foreach (var m in src.MediaPaths.Select(asset => asset.SourcePath)
-                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .Distinct(mediaPathComparer)
                      .OrderBy(x => x, StringComparer.Ordinal))
             HashEntry($"media/{Path.GetRelativePath(_contentRoot, m)}",
                 await File.ReadAllBytesAsync(m, ct));

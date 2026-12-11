@@ -204,10 +204,11 @@ its own line, is rotated onto landscape pages along with its headings and prose.
 else rotates a page. The markers have to pair up, and an unclosed one fails that document
 rather than quietly rotating everything after it.
 
-A `::: {.study-schedule}` wrapper draws the tables inside it in the OBE form's ruled,
-shaded style with a repeating header, and a heading inside the wrapper titles the table.
-That is a drawing choice on its own. Nest it inside the markers when the page also needs
-turning.
+A `::: {.study-schedule}` wrapper draws 6- or 7-column tables that have a header row in
+the OBE form's ruled, shaded style with a repeating header, and a heading inside the
+wrapper titles the table. Tables with a different column count or no header row fall back
+to standard rendering. That is a drawing choice on its own. Nest it inside the markers
+when the page also needs turning.
 
 Run the maintained unit gate with:
 

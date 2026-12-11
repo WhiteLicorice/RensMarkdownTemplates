@@ -4,7 +4,6 @@
 -- \RecustomVerbatimEnvironment{Highlighting}{...} styling (frame, line
 -- numbers, gray background).  Giving them a dummy class forces Pandoc
 -- through Highlighting, where the template styling applies uniformly.
--- Much wow!
 function CodeBlock(block)
   if #block.classes == 0 then
     block.classes = {'text'}

@@ -6,7 +6,7 @@ tags: [fixture]
 authors:
   - name: Rene Andre Bedonia Jocsing
 diagrams:
-  - title: Two-step flow
+  - title: Single-step flow
     key: shared-flow
     description: The shared generator renders each authored step.
     steps:
