@@ -1,7 +1,7 @@
 namespace RensMarkdownTemplates.Models;
 
 /// <summary>
-/// Optional PDF generation customization in CourseFrontMatter frontmatter.
+/// Optional PDF generation customization in MarkdownFrontMatter frontmatter.
 /// </summary>
 public class PdfConfig
 {

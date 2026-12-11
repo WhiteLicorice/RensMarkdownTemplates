@@ -592,9 +592,12 @@ public class Wave4AuditRegressionTests
 
                 using var process = Process.Start(start)
                     ?? throw new InvalidOperationException("Failed to start Pandoc");
-                var stdout = await process.StandardOutput.ReadToEndAsync(ct);
-                var stderr = await process.StandardError.ReadToEndAsync(ct);
+                var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+                var stderrTask = process.StandardError.ReadToEndAsync(ct);
+                await Task.WhenAll(stdoutTask, stderrTask);
                 await process.WaitForExitAsync(ct);
+                var stdout = await stdoutTask;
+                var stderr = await stderrTask;
 
                 var outIdx = Array.IndexOf(args, "--output");
                 if (outIdx >= 0 && outIdx + 1 < args.Length && File.Exists(args[outIdx + 1]))

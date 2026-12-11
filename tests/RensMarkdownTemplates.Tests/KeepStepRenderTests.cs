@@ -27,7 +27,7 @@ public class KeepStepRenderTests
         // The diagram heading and its description add 62.85 pt, so the pair is
         // 789.98 pt and exceeds one page by 44.7 pt. The step still has to
         // reach one page whole.
-        var render = Render("fits-under-heading", stepPt: 640);
+        var render = Render(stepPt: 640);
 
         Assert.Equal(render.Page("keepstep-start"), render.Page("keepstep-end"));
     }
@@ -38,7 +38,7 @@ public class KeepStepRenderTests
         // The step alone is 647.13 pt and the pair is 709.98 pt, so the two fit
         // on one page together. The heading must not sit at a page foot with
         // its step overleaf.
-        var render = Render("heading-with-step", stepPt: 560);
+        var render = Render(stepPt: 560);
 
         var heading = render.Page("keepstep-heading");
         Assert.Equal(heading, render.Page("keepstep-start"));
@@ -50,7 +50,7 @@ public class KeepStepRenderTests
     {
         // The step alone is 786.99 pt, taller than the 745.315 pt text block by
         // 41.7 pt, so it has to break inside itself. Nothing may go missing.
-        var render = Render("taller-than-page", stepPt: 700);
+        var render = Render(stepPt: 700);
 
         Assert.True(render.Labels.ContainsKey("keepstep-start"), "the step heading was not typeset");
         Assert.True(render.Labels.ContainsKey("keepstep-end"), "the end of the step was not typeset");
@@ -67,7 +67,7 @@ public class KeepStepRenderTests
         // above the foot. The heading must not stay there with its step
         // overleaf. It starts a new page, and the step keeps the next page
         // whole.
-        var render = Render("heading-at-foot", stepPt: 640, fillerPt: 624);
+        var render = Render(stepPt: 640, fillerPt: 624);
 
         Assert.True(
             PageNumber(render, "keepstep-heading") > PageNumber(render, "keepstep-before"),
@@ -83,7 +83,7 @@ public class KeepStepRenderTests
         // add 62.85 pt, so the pair is 769.98 pt and exceeds one page by 24.7
         // pt. The step wins: it stays whole on one page. The heading starts a
         // new page instead of staying at the foot of the page above.
-        var render = Render("heading-over-page", stepPt: 620);
+        var render = Render(stepPt: 620);
 
         Assert.Equal(render.Page("keepstep-start"), render.Page("keepstep-end"));
         Assert.True(
@@ -99,13 +99,13 @@ public class KeepStepRenderTests
             Labels.TryGetValue(label, out var page)
                 ? page
                 : throw new Xunit.Sdk.XunitException(
-                    $"the render wrote no page for {label}; log:\n{Log}");
+                    $"the render wrote no page for {label}. Log:\n{Log}");
     }
 
     private static int PageNumber(RenderResult render, string label) =>
         int.Parse(render.Page(label), System.Globalization.CultureInfo.InvariantCulture);
 
-    private static RenderResult Render(string name, double stepPt, int fillerPt = 0)
+    private static RenderResult Render(double stepPt, int fillerPt = 0)
     {
         var root = RepositoryRoot();
         using var tempDir = new TempDirectory();
@@ -135,8 +135,10 @@ public class KeepStepRenderTests
         start.Environment["TECTONIC_CACHE_DIR"] = cacheDir;
 
         using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
+        var output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
 
         var logPath = Path.Combine(workDir, "document.log");
         var log = File.Exists(logPath) ? File.ReadAllText(logPath) : output;
@@ -145,12 +147,12 @@ public class KeepStepRenderTests
         // The heights in this file assume the text block of the default
         // template at 11 pt. A geometry change has to reach this file.
         var goal = Regex.Match(log, @"KEEPSTEP goal=([0-9.]+)pt");
-        Assert.True(goal.Success, $"the render reported no page goal; log:\n{log}");
+        Assert.True(goal.Success, $"the render reported no page goal. Log:\n{log}");
         Assert.Equal(TextBlockPt, double.Parse(goal.Groups[1].Value,
             System.Globalization.CultureInfo.InvariantCulture), 3);
 
         var auxPath = Path.Combine(workDir, "document.aux");
-        Assert.True(File.Exists(auxPath), $"the render wrote no auxiliary file; log:\n{log}");
+        Assert.True(File.Exists(auxPath), $"the render wrote no auxiliary file. Log:\n{log}");
 
         return new RenderResult(log, Labels(File.ReadAllText(auxPath)));
     }

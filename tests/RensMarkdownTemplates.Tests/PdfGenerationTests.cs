@@ -50,7 +50,7 @@ public class PdfGenerationTests
     public void PdfConfig_DefaultTemplate_WhenPdfMissing()
     {
         // The default template is resolved in the generator, not the frontmatter
-        // CourseFrontMatter.Pdf is null when not specified
+        // MarkdownFrontMatter.Pdf is null when not specified
         var fm = new MarkdownFrontMatter
         {
             Title = "No Pdf",
@@ -1363,7 +1363,7 @@ public class CacheTests
         // Ensure state file exists
         var stateDir = toolchain.CacheStateDirectory;
         Directory.CreateDirectory(stateDir);
-        var stateFiles = Directory.GetFiles(stateDir, "stale-doc.json");
+        Assert.NotEmpty(Directory.GetFiles(stateDir, "stale-doc.json"));
 
         await cache.PruneAsync(new HashSet<string>(), NullLogger.Instance);
 
