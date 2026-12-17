@@ -10,9 +10,9 @@ using RensMarkdownTemplates.Services;
 namespace RensMarkdownTemplates.Tests;
 
 /// <summary>
-/// Regression tests for the Wave 4 audit findings.
+/// Regression tests for toolchain lock persistence, LaTeX escaping, front matter allowlisting, and symlink containment.
 /// </summary>
-public class Wave4AuditRegressionTests
+public class EscapingAndContainmentRegressionTests
 {
     // --- Finding 1: Persistent lock file without FileOptions.DeleteOnClose ---
 

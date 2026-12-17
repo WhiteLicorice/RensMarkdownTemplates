@@ -10,9 +10,9 @@ using RensMarkdownTemplates.Services;
 namespace RensMarkdownTemplates.Tests;
 
 /// <summary>
-/// Regression tests for the Wave 2 Ponytail audit findings.
+/// Regression tests for media path resolution, concurrent generation, template edge cases, and CLI parsing.
 /// </summary>
-public class Wave2AuditRegressionTests
+public class MediaPathAndConcurrencyRegressionTests
 {
     // --- Finding 1: Root-relative /... media paths & Windows backslash normalization ---
 

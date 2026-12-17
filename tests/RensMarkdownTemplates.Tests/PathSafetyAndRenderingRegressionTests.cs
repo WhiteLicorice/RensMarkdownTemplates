@@ -10,9 +10,9 @@ using RensMarkdownTemplates.Services;
 namespace RensMarkdownTemplates.Tests;
 
 /// <summary>
-/// Regression tests for the Wave 3 Ponytail audit findings and CLI log message polish.
+/// Regression tests for media path safety, code span scanning, wide-table headings, and toolchain locking.
 /// </summary>
-public class Wave3AuditRegressionTests
+public class PathSafetyAndRenderingRegressionTests
 {
     // --- Finding 1: Path traversal & Windows drive-letter bypass in ResolveMediaPaths ---
 
