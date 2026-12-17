@@ -797,15 +797,76 @@ public class PdfGeneratorService
             return match.Value[..start] + staged + match.Value[(start + group.Length)..];
         }
 
-        return ReplaceOutsideCode(markdown,
-            segment => ImgSrc.Replace(MarkdownImage.Replace(segment, Rewrite), Rewrite));
+        // Match over the whole document rather than splitting at code spans. An alt
+        // text may contain inline code, and splitting would cut the image match in
+        // two even though the path itself sits outside the code span. Skip a match
+        // only when the match start or its path lies inside code.
+        var rewritten = ReplaceImagesOutsideCode(markdown, MarkdownImage, Rewrite);
+        return ReplaceImagesOutsideCode(rewritten, ImgSrc, Rewrite);
     }
 
-    private static string ReplaceOutsideCode(string markdown, Func<string, string> transform) =>
-        ReplaceOutsideRanges(
-            markdown,
-            DiagramMarkers.GetFencedRanges(markdown, includeDelimiters: true),
-            segment => ReplaceOutsideRanges(segment, GetInlineCodeRanges(segment), transform));
+    private static string ReplaceImagesOutsideCode(string text, Regex pattern, MatchEvaluator rewrite)
+    {
+        var fenced = DiagramMarkers.GetFencedRanges(text, includeDelimiters: true);
+        var excluded = GetCodeRanges(text, fenced);
+        if (excluded.Count == 0)
+            return pattern.Replace(text, rewrite);
+
+        return pattern.Replace(text, match =>
+        {
+            var path = match.Groups["path"];
+            if (IsInRanges(match.Index, excluded) || IsInRanges(path.Index, excluded))
+                return match.Value;
+            if (OverlapsAnyRange(match.Index, match.Index + match.Length, fenced))
+                return match.Value;
+            return rewrite(match);
+        });
+    }
+
+    private static List<(int start, int end)> GetCodeRanges(
+        string markdown, List<(int start, int end)> fenced)
+    {
+        if (fenced.Count == 0)
+            return GetInlineCodeRanges(markdown);
+
+        var ranges = new List<(int start, int end)>(fenced);
+        var last = 0;
+        foreach (var (start, end) in fenced)
+        {
+            if (start > last)
+            {
+                foreach (var inline in GetInlineCodeRanges(markdown[last..start]))
+                    ranges.Add((last + inline.start, last + inline.end));
+            }
+            last = end;
+        }
+        if (last < markdown.Length)
+        {
+            foreach (var inline in GetInlineCodeRanges(markdown[last..]))
+                ranges.Add((last + inline.start, last + inline.end));
+        }
+        return ranges;
+    }
+
+    private static bool IsInRanges(int position, List<(int start, int end)> ranges)
+    {
+        foreach (var (start, end) in ranges)
+        {
+            if (position >= start && position < end)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool OverlapsAnyRange(int start, int end, List<(int start, int end)> ranges)
+    {
+        foreach (var (rangeStart, rangeEnd) in ranges)
+        {
+            if (start < rangeEnd && rangeStart < end)
+                return true;
+        }
+        return false;
+    }
 
     private static string StripCode(string markdown)
     {

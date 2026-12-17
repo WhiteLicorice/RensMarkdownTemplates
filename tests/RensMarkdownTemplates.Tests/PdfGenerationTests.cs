@@ -722,6 +722,30 @@ public class PdfGenerationTests
     }
 
     [Fact]
+    public void StageMedia_RewritesImageWhoseAltTextContainsInlineCode()
+    {
+        using var tempDir = new TempDirectory();
+        var mediaDir = Path.Combine(tempDir.Path, "media");
+        Directory.CreateDirectory(mediaDir);
+        var image = Path.Combine(mediaDir, "figure-1.png");
+        File.WriteAllBytes(image, [0x89, 0x50, 0x4E, 0x47]);
+        var workDir = Path.Combine(tempDir.Path, "work");
+        Directory.CreateDirectory(workDir);
+
+        var src = MakeMaterialSource("---\ntitle: Test\npublished: 2026-01-01\n---\nBody");
+        src.MediaPaths.Add(new MediaAsset("media/figure-1.png", image));
+
+        var result = MakeGenerator().StageMedia(src, workDir,
+            "![The panel with `brick.tscn` selected.](media/figure-1.png){width=95%}\n",
+            new CollectingLogger());
+
+        var staged = Path.GetFileName(Directory.GetFiles(Path.Combine(workDir, "media")).Single());
+        Assert.DoesNotContain("](media/figure-1.png)", result);
+        Assert.Contains(
+            $"![The panel with `brick.tscn` selected.](media/{staged}){{width=95%}}", result);
+    }
+
+    [Fact]
     public void StageMedia_SanitizesAwkwardFileNames()
     {
         using var tempDir = new TempDirectory();
