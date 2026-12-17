@@ -39,6 +39,28 @@ public class LicensePageTemplateTests
     }
 
     [Fact]
+    public void DefaultTemplate_AddsLicenseHeadingsToTableOfContents()
+    {
+        var template = ReadDefaultTemplate();
+
+        Assert.Contains(
+            "\\phantomsection\n\\addcontentsline{toc}{section}{License}\n\\section*{License}",
+            template);
+        Assert.Contains(
+            "\\phantomsection\n\\addcontentsline{toc}{subsection}{1. Proprietary Nature}\n\\subsection*{1. Proprietary Nature}",
+            template);
+        Assert.Contains(
+            "\\phantomsection\n\\addcontentsline{toc}{subsection}{2. Course Materials}\n\\subsection*{2. Course Materials}",
+            template);
+        Assert.Contains(
+            "\\phantomsection\n\\addcontentsline{toc}{subsection}{3. Disclaimer}\n\\subsection*{3. Disclaimer}",
+            template);
+        Assert.Contains(
+            "\\phantomsection\n\\addcontentsline{toc}{subsection}{4. Limitation of Liability}\n\\subsection*{4. Limitation of Liability}",
+            template);
+    }
+
+    [Fact]
     public void DefaultTemplate_SupportsOptOutViaOmitLicenseVariable()
     {
         var template = ReadDefaultTemplate();
